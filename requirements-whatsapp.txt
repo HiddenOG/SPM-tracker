@@ -1,0 +1,21 @@
+# The WhatsApp agent's extra packages - installed ONLY in the whatsapp service
+# (the Dockerfile's WHATSAPP_BUILD step), on top of requirements.txt.
+#
+# Why apart: neonize needs httpx>=0.28.1, and supabase 2.9.1 declares
+# httpx<0.28, so pip refuses to install them together. In practice supabase
+# 2.9.1 runs fine on httpx 0.28.1 (the WhatsApp agent ran on exactly that pair
+# on the dev PC from 24 Nov 2026). So the Dockerfile installs this file
+# normally, then httpx==0.28.1 and neonize==0.12.4 with --no-deps. The web,
+# worker and mcp services never get either, and keep the httpx they had.
+#
+# These are neonize 0.12.4's own requirements, minus httpx (Linux wheel METADATA).
+cryptography>=44.0.0
+linkpreview>=0.11.0
+phonenumbers>=8.13.52
+pillow>=11.1.0
+protobuf>=6.32.1
+pycryptodome>=3.20.0
+python-magic>=0.4.27
+requests>=2.32.3
+segno>=1.6.1
+tqdm>=4.67.1

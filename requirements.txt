@@ -28,7 +28,7 @@ tzdata>=2024.1
 # win32-only and is skipped on Railway.
 mcp>=2
 
-# For the whatsapp service in the Procfile (scripts/whatsapp_agent.py): a
-# WhatsApp client built on whatsmeow. Pinned - it is unofficial and tracks
-# WhatsApp's own changes, so upgrade on purpose, not by accident.
-neonize==0.12.4
+# The WhatsApp agent's library (neonize) is NOT here: it needs httpx>=0.28.1,
+# and supabase 2.9.1 above declares httpx<0.28, so pip refuses the pair. It is
+# installed only in the whatsapp service - see requirements-whatsapp.txt and
+# the WHATSAPP_BUILD step in the Dockerfile.
