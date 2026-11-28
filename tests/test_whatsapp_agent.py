@@ -1,0 +1,81 @@
+"""
+test_whatsapp_agent.py - the parts of the WhatsApp agent that don't need a
+phone: whose number is whose, when a group message is meant for the agent,
+and turning Ask's website Markdown into a WhatsApp message.
+"""
+import whatsapp_agent as W
+
+ME = {"2348099990000", "187654321098765"}          # the agent's number and its hidden 'lid' id
+
+
+def test_numbers_come_out_the_same_however_typed():
+    for raw in ("+234 801 234 5678", "2348012345678", "08012345678", "00234-801-234-5678"):
+        assert W.normalize_number(raw) == "2348012345678"
+    assert W.normalize_number("") == ""
+    assert W.normalize_number(None) == ""
+
+
+def test_jid_user_drops_device_and_server():
+    assert W.jid_user("2348012345678:12@s.whatsapp.net") == "2348012345678"
+    assert W.jid_user("187654321098765@lid") == "187654321098765"
+    assert W.jid_user("") == ""
+
+
+def test_private_messages_are_always_for_the_agent():
+    assert W.is_addressed(False, [], "", ME)
+
+
+def test_group_messages_need_a_mention_or_a_reply():
+    assert not W.is_addressed(True, [], "", ME)
+    assert not W.is_addressed(True, ["2348011112222@s.whatsapp.net"], "", ME)
+    assert W.is_addressed(True, ["2348099990000@s.whatsapp.net"], "", ME)
+    assert W.is_addressed(True, ["187654321098765@lid"], "", ME)          # groups that hide numbers
+    assert W.is_addressed(True, [], "2348099990000@s.whatsapp.net", ME)   # a reply to the agent
+    assert not W.is_addressed(True, [], "2348011112222@s.whatsapp.net", ME)
+
+
+def test_the_mention_is_taken_out_of_the_question():
+    assert W.strip_mentions("@2348099990000 where is PO 4500123?", ME) == "where is PO 4500123?"
+    assert W.strip_mentions("hey @187654321098765  status of 4500123", ME) == "hey status of 4500123"
+    assert W.strip_mentions("line one\nline two @2348099990000", ME) == "line one\nline two"
+
+
+def test_markdown_becomes_whatsapp_formatting():
+    md = ("## Overdue orders\n\n"
+          "**PO 4500123** is late [1], see [the thread](https://x.test/t).\n\n"
+          "| PO | Days late |\n|---|---:|\n| 4500123 | 12 |\n| 4500456 | 3 |\n\n\n\n"
+          "- chase Flexitallic\n* ask the warehouse")
+    out = W.to_whatsapp(md)
+    assert out.startswith("*Overdue orders*")
+    assert "*PO 4500123* is late, see the thread (https://x.test/t)." in out
+    assert "[1]" not in out and "**" not in out and "|" not in out and "---" not in out
+    assert "PO · Days late" in out and "4500123 · 12" in out
+    assert "• chase Flexitallic" in out and "• ask the warehouse" in out
+    assert "\n\n\n" not in out
+
+
+def test_history_says_who_asked_in_a_group():
+    rows = [{"direction": "in", "user_name": "Ehis", "body": "where is 4500123?"},
+            {"direction": "out", "user_name": "SPM agent", "body": "At the warehouse."},
+            {"direction": "in", "user_name": "Felix", "body": ""}]
+    assert W.history_from_rows(rows, True) == [
+        {"role": "user", "content": "Ehis: where is 4500123?"},
+        {"role": "assistant", "content": "At the warehouse."}]
+    assert W.history_from_rows(rows, False)[0]["content"] == "where is 4500123?"
+
+
+def test_the_question_says_who_sent_it_and_where():
+    q = W.whatsapp_question("status of 4500123", True, "Ehis")
+    assert "from Ehis" in q and "staff WhatsApp group" in q and q.endswith("status of 4500123")
+
+
+def test_whatsapp_is_kept_cheap():
+    """Reminders and short answers only: Haiku, low effort, lookups only.
+    Gasket pricing and attachments belong to SPM Ask on the platform."""
+    import ask_agent
+    assert W.WA_MODEL == "claude-haiku-5-5" and W.WA_EFFORT == "low"
+    names = {t["name"] for t in ask_agent.tools_named(W.WA_TOOL_NAMES)}
+    assert names == set(W.WA_TOOL_NAMES)                      # every name is a real tool
+    assert not names & {"gasket_price", "rtj_chart", "read_attachment"}
+    assert "SPM Ask on the platform" in W.WA_SYSTEM
+    assert W.WA_MAX_ROUNDS <= 4 and W.HISTORY_ROWS <= 10

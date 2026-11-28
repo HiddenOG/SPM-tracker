@@ -48,3 +48,8 @@ exports/
 # Google sign-in key for the Gmail API (scripts/gmail_auth.py) - private, like .env
 google_client.json
 client_secret*.json
+
+# The WhatsApp agent's login (scripts/whatsapp_agent.py) - whoever has this
+# file can read and send as the agent's number. Private, like .env.
+whatsapp_session.sqlite3*
+whatsapp_qr.png

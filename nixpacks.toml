@@ -7,7 +7,8 @@
 # keeps the previous version running rather than shipping a site whose pages
 # are missing.
 [phases.setup]
-nixPkgs = ["...", "tesseract", "poppler_utils", "dejavu_fonts", "nodejs_20"]
+# "file" brings libmagic, which the WhatsApp agent's library (neonize) needs on Linux.
+nixPkgs = ["...", "tesseract", "poppler_utils", "dejavu_fonts", "nodejs_20", "file"]
 
 [phases.build]
 # "..." keeps whatever Nixpacks' Python provider would run here.

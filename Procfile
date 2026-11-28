@@ -18,3 +18,10 @@ worker: python scripts/worker.py
 # mcp from requirements-mcp.txt, which is NOT in requirements.txt, so this
 # service needs that installed too.
 mcp: python scripts/mcp_server.py --http
+
+# The WhatsApp agent: answers staff in the group and in private chats. Its own
+# process so a crash in the email parsers can't take it off WhatsApp, and the
+# other way round. Needs WA_SESSION_DB (a postgres:// string, so a redeploy
+# doesn't log it out) and WA_PAIR_PHONE for the first link. See the top of
+# scripts/whatsapp_agent.py.
+whatsapp: python scripts/whatsapp_agent.py

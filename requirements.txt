@@ -14,6 +14,9 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 gunicorn>=22.0.0
 python-multipart>=0.0.9
+# Time-zone rules for zoneinfo, so GEP deadlines ("W. Central Africa Standard
+# Time", "Eastern Standard Time") read right on any machine (bid_listener).
+tzdata>=2024.1
 
 # For the mcp service in the Procfile - the MCP server that answers
 # questions from claude.ai. Railway builds one image from this file and shares
@@ -24,3 +27,8 @@ python-multipart>=0.0.9
 # uvicorn, typing-extensions - FastAPI already brings. pywin32 is declared
 # win32-only and is skipped on Railway.
 mcp>=2
+
+# For the whatsapp service in the Procfile (scripts/whatsapp_agent.py): a
+# WhatsApp client built on whatsmeow. Pinned - it is unofficial and tracks
+# WhatsApp's own changes, so upgrade on purpose, not by accident.
+neonize==0.12.4
