@@ -526,8 +526,10 @@ def new_orders(since: str = "", limit: int = 40) -> str:
         return f"No Chevron or NLNG PO has come in since {day}."
     found.sort(reverse=True)
     shown = found[:min(limit, MAX_ROWS)]
-    return (f"{len(found)} Chevron/NLNG PO(s) came in since {day}:\n"
-            + "\n".join(line for _, line in shown))
+    head = f"{len(found)} Chevron/NLNG PO(s) came in since {day}"
+    if len(shown) < len(found):
+        head += f" - showing the newest {len(shown)}"
+    return head + ":\n" + "\n".join(line for _, line in shown)
 
 
 @mcp.tool()
