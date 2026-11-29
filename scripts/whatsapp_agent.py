@@ -50,7 +50,30 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from dotenv import load_dotenv
 load_dotenv(os.path.join(ROOT, ".env"))
 
-SESSION_DB = os.environ.get("WA_SESSION_DB") or os.path.join(ROOT, "whatsapp_session.sqlite3").replace("\\", "/")
+def safe_pg_url(url: str) -> str:
+    """A postgres:// string with its password percent-encoded. whatsmeow parses
+    it as a URL, so a '#', '@', '/' or '?' in the password cut it short ('#'
+    starts a fragment): 'invalid port ... after host' on Railway, 29 Nov 2026.
+    Already-encoded passwords ('%23') are left as they are."""
+    from urllib.parse import quote, unquote
+    scheme, sep, rest = (url or "").partition("://")
+    if not sep or "@" not in rest:
+        return url
+    userinfo, _, hostpart = rest.rpartition("@")       # the LAST @ ends the password
+    user, colon, pw = userinfo.partition(":")
+    if not colon:
+        return url
+    return f"{scheme}://{user}:{quote(unquote(pw), safe='')}@{hostpart}"
+
+
+def redact(text: str) -> str:
+    """Never print a password: postgres://user:SECRET@host -> postgres://user:***@host."""
+    return re.sub(r"(postgres(?:ql)?://[^:/\s]+:)[^\s'\"]+?(@|\"|'|$)", r"\1***\2", str(text))
+
+
+_raw_session = os.environ.get("WA_SESSION_DB", "").strip()
+SESSION_DB = safe_pg_url(_raw_session) if _raw_session.startswith("postgres") else \
+    (_raw_session or os.path.join(ROOT, "whatsapp_session.sqlite3").replace("\\", "/"))
 CLIENT_ID = "spm-agent"
 QR_FILE = os.path.join(ROOT, "whatsapp_qr.png")
 
@@ -684,7 +707,7 @@ def run_forever():
         except KeyboardInterrupt:
             break
         except Exception as exc:
-            print(f"[whatsapp] ❌ crashed: {exc!r}; restarting in 30s", flush=True)
+            print(f"[whatsapp] ❌ crashed: {redact(repr(exc))}; restarting in 30s", flush=True)
         time.sleep(30)
 
 

@@ -64,6 +64,24 @@ def test_history_says_who_asked_in_a_group():
     assert W.history_from_rows(rows, False)[0]["content"] == "where is 4500123?"
 
 
+def test_a_password_with_special_characters_survives_the_session_url():
+    """A '#' in the password cut the URL short on Railway (29 Nov 2026)."""
+    url = "postgresql://postgres.abc123:Pa#ss@w/rd?1@aws-0-eu.pooler.supabase.com:5432/postgres"
+    assert W.safe_pg_url(url) == ("postgresql://postgres.abc123:Pa%23ss%40w%2Frd%3F1"
+                                  "@aws-0-eu.pooler.supabase.com:5432/postgres")
+    already = "postgresql://postgres.abc123:Pa%23ss@host:5432/postgres"
+    assert W.safe_pg_url(already) == already                   # not encoded twice
+    assert W.safe_pg_url("whatsapp_session.sqlite3") == "whatsapp_session.sqlite3"
+
+
+def test_crash_messages_never_show_the_password():
+    msg = ("NeonizeError('failed to upgrade database: parse \"postgresql://postgres.abc123:Secret99\": "
+           "invalid port')")
+    out = W.redact(msg)
+    assert "Secret99" not in out and "postgresql://postgres.abc123:***" in out
+    assert "Secret#1" not in W.redact("postgresql://u:Secret#1@host:5432/db")
+
+
 def test_the_question_says_who_sent_it_and_where():
     q = W.whatsapp_question("status of 4500123", True, "Ehis")
     assert "from Ehis" in q and "staff WhatsApp group" in q and q.endswith("status of 4500123")
