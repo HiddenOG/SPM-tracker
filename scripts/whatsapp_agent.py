@@ -71,6 +71,13 @@ def redact(text: str) -> str:
     return re.sub(r"(postgres(?:ql)?://[^:/\s]+:)[^\s'\"]+?(@|\"|'|$)", r"\1***\2", str(text))
 
 
+def not_linked(exc) -> bool:
+    """A send failed because this agent isn't linked to WhatsApp (logged out,
+    or still starting) - not a problem with the message itself."""
+    s = str(exc).lower()
+    return "device jid" in s or "not logged in" in s or "not connected" in s
+
+
 _raw_session = os.environ.get("WA_SESSION_DB", "").strip()
 SESSION_DB = safe_pg_url(_raw_session) if _raw_session.startswith("postgres") else \
     (_raw_session or os.path.join(ROOT, "whatsapp_session.sqlite3").replace("\\", "/"))
@@ -679,6 +686,10 @@ class Agent:
                              "body": r["body"]})
                 print(f"[whatsapp] outbox: sent to {user} ({r.get('source') or '?'})", flush=True)
             except Exception as exc:
+                if not_linked(exc):
+                    # Logged out (or mid-restart): keep the message for after linking again.
+                    print("[whatsapp] ⚠️  outbox waiting - not linked to WhatsApp right now", flush=True)
+                    return
                 db.table("whatsapp_outbox").update({"error": str(exc)[:300]}).eq("id", r["id"]).execute()
                 print(f"[whatsapp] ❌ outbox: {exc!r}", flush=True)
             time.sleep(2)                            # don't burst - looks less like a bot

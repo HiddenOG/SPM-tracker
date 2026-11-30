@@ -97,3 +97,9 @@ def test_whatsapp_is_kept_cheap():
     assert not names & {"gasket_price", "rtj_chart", "read_attachment"}
     assert "SPM Ask on the platform" in W.WA_SYSTEM
     assert W.WA_MAX_ROUNDS <= 4 and W.HISTORY_ROWS <= 10
+
+
+def test_a_send_while_logged_out_waits_instead_of_failing():
+    assert W.not_linked(Exception("the store doesn't contain a device JID"))
+    assert not W.not_linked(Exception("invalid JID 123"))
+
