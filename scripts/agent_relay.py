@@ -65,6 +65,68 @@ def code_in(text: str) -> str:
     return m.group(1) if m else ""
 
 
+_FOR = re.compile(r"^\s*[*_]*\s*for\s*[*_]*\s*:\s*[*_]*\s*(.+?)\s*[*_]*\s*$", re.I | re.M)
+
+
+def is_group_brief(subject: str) -> bool:
+    return "GROUP BRIEF" in (subject or "").upper()
+
+
+def for_names(piece: str) -> list[str]:
+    """Who an item is for, from its 'For: Oghenero, Felix' line."""
+    m = _FOR.search(piece or "")
+    if not m:
+        return []
+    return [n.strip(" .*_") for n in re.split(r",|&|/|\band\b", m.group(1), flags=re.I) if n.strip(" .*_")]
+
+
+def _norm(s: str) -> str:
+    s = re.sub(r"\b(mr|mrs|miss|madam|ms|engr|dr)\.?\s+", "", (s or "").lower())
+    return " ".join(s.split())
+
+
+def match_people(names: list[str], people: list[dict]) -> list[dict]:
+    """The people rows those names mean: full name, first name or an alias,
+    ignoring Mr/Madam/Miss and case."""
+    out = []
+    for n in names:
+        key = _norm(n)
+        for p in people:
+            cands = {_norm(p["name"])} | {_norm(a) for a in (p.get("aliases") or [])}
+            firsts = {c.split()[0] for c in cands if c}
+            if (key in cands or key.split()[0] in firsts) and p not in out:
+                out.append(p)
+                break
+    return out
+
+
+def people() -> list[dict]:
+    from db import get_client
+    try:
+        return get_client().table("agent_people").select("*").eq("active", True).execute().data or []
+    except Exception:
+        return []                                      # table not created yet
+
+
+def route(piece: str, crew: list[dict], fallback: str) -> list[tuple[str, str]]:
+    """[(number, text)] for one item: its 'For:' people, plus a labelled copy
+    for anyone marked copy_all who isn't already getting it. With nobody in
+    the directory, everything goes to `fallback` (Godson) as before."""
+    if not crew:
+        return [(fallback, piece)] if fallback else []
+    targets = match_people(for_names(piece), crew)
+    sends = [(p["whatsapp_number"], piece) for p in targets]
+    got = {p["whatsapp_number"] for p in targets}
+    for p in crew:
+        if p.get("copy_all") and p["whatsapp_number"] not in got:
+            label = (f"📋 Copy - sent to {', '.join(t['name'] for t in targets)}"
+                     if targets else "")
+            sends.append((p["whatsapp_number"], f"{label}\n{piece}" if label else piece))
+    if not sends and fallback:
+        sends.append((fallback, piece))
+    return sends
+
+
 def in_hours(now: datetime | None = None) -> bool:
     h = (now or datetime.now(WAT)).astimezone(WAT).hour
     return HOURS[0] <= h < HOURS[1]
@@ -87,6 +149,7 @@ def relay_pending() -> int:
     reports = (db.table("inbox_messages").select("gmail_id,subject,sent_at").eq("direction", "out")
                .like("subject", f"{PREFIX}%").gte("sent_at", since).order("sent_at").execute().data or [])
     queued = 0
+    crew = None
     for r in reports:
         if not is_report(r["subject"]):
             continue
@@ -98,9 +161,18 @@ def relay_pending() -> int:
         parts = pieces(_plain_text(r["gmail_id"]))
         if not parts:
             continue
-        db.table("whatsapp_outbox").insert([{"to_chat": to, "body": p, "source": source} for p in parts]).execute()
-        queued += len(parts)
-        print(f"[relay] {len(parts)} message(s) from \"{r['subject'][:60]}\"", flush=True)
+        if is_group_brief(r["subject"]):
+            # The morning summary for everyone: the whole thing to the staff group.
+            group = os.environ.get("WA_ALERT_CHAT", "").strip() or to
+            rows = [{"to_chat": group, "body": p, "source": source} for p in parts]
+        else:
+            if crew is None:
+                crew = people()
+            rows = [{"to_chat": n, "body": t, "source": source}
+                    for p in parts for n, t in route(p, crew, to)]
+        db.table("whatsapp_outbox").insert(rows).execute()
+        queued += len(rows)
+        print(f"[relay] {len(rows)} message(s) from \"{r['subject'][:60]}\"", flush=True)
     return queued
 
 

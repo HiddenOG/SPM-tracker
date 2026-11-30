@@ -114,6 +114,9 @@ HISTORY_ROWS = 8
 # never sends it twice.
 ALERT_CHAT = os.environ.get("WA_ALERT_CHAT", "").strip()
 BRIEF_HOUR = int(os.environ.get("WA_BRIEF_HOUR", "8"))
+# The tracker-only brief (whatsapp_brief.py). Off when the inbox agent writes
+# the group's morning brief instead (WA_TRACKER_BRIEF=0, from 30 Nov 2026).
+TRACKER_BRIEF = os.environ.get("WA_TRACKER_BRIEF", "1") != "0"
 BRIEF_LAST_HOUR = 12
 # Typing this to the agent gets the brief at once - no AI, no cost.
 BRIEF_WORDS = {"brief", "morning brief", "the brief", "today's brief", "todays brief"}
@@ -488,6 +491,14 @@ class Agent:
             print(f"[whatsapp] ❌ answering {number}: {exc!r}", flush=True)
 
     def _handle_locked(self, msg, chat_jid, is_group, number, question):
+        # Someone in the agent's directory answering one of their items -
+        # checked first, since not all of them have an SPM account.
+        if not is_group:
+            import agent_relay
+            if agent_relay.enabled():
+                person = next((p for p in agent_relay.people() if p["whatsapp_number"] == number), None)
+                if person and self._cloud_feedback(msg, number, question, {"name": person["name"]}):
+                    return
         user = find_user(number)
         if user is None:
             print(f"[whatsapp] ignored {number or 'a hidden number'}: not on any SPM account", flush=True)
@@ -536,7 +547,7 @@ class Agent:
         if not shadow or number != shadow:
             return False
         if agent_relay.enabled():
-            return self._cloud_feedback(msg, number, text, user)
+            return False                     # handled before this, in _handle_locked
         if not inbox_runner.enabled():
             return False
         from db import get_client
@@ -629,7 +640,7 @@ class Agent:
         import agent_relay
         import inbox_runner
         while True:
-            jobs = ((self._maybe_brief,) if ALERT_CHAT else ())
+            jobs = ((self._maybe_brief,) if ALERT_CHAT and TRACKER_BRIEF else ())
             if agent_relay.enabled():
                 jobs += (agent_relay.relay_pending,)     # queue first, so it goes out this pass
             jobs += (self._send_outbox,)

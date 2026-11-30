@@ -39,6 +39,41 @@ def test_non_urgent_reports_wait_for_waking_hours():
     assert R.in_hours(lagos(7)) and R.in_hours(lagos(21)) and not R.in_hours(lagos(23))
 
 
+CREW = [
+    {"name": "Oghenero", "aliases": ["Ghenero", "Madam Ghenero"], "whatsapp_number": "111", "copy_all": False},
+    {"name": "Felix", "aliases": [], "whatsapp_number": "222", "copy_all": False},
+    {"name": "Tosan", "aliases": ["Madam Tosan"], "whatsapp_number": "333", "copy_all": False},
+    {"name": "Godson", "aliases": [], "whatsapp_number": "999", "copy_all": True},
+]
+
+
+def test_the_for_line_is_read_however_it_is_written():
+    assert R.for_names("📦 *ORDER* NLNG gaskets\nFor: Oghenero\nWho: ...") == ["Oghenero"]
+    assert R.for_names("*For:* Felix, Madam Tosan") == ["Felix", "Madam Tosan"]
+    assert R.for_names("for: Felix and Onome") == ["Felix", "Onome"]
+    assert R.for_names("Who: Chevron. Needed now: forward it.") == []
+
+
+def test_each_item_goes_to_its_people_and_godson_gets_a_labelled_copy():
+    sends = R.route("#121 NLNG SO\nFor: Madam Ghenero", CREW, "999")
+    assert ("111", "#121 NLNG SO\nFor: Madam Ghenero") in sends
+    copy = [t for n, t in sends if n == "999"]
+    assert len(copy) == 1 and copy[0].startswith("📋 Copy - sent to Oghenero")
+    two = R.route("#122 freight\nFor: Felix, Tosan", CREW, "999")
+    assert {n for n, _ in two} == {"222", "333", "999"}
+
+
+def test_items_for_nobody_known_come_to_godson_unlabelled():
+    assert R.route("Hi Godson, a short update.", CREW, "999") == [("999", "Hi Godson, a short update.")]
+    assert R.route("#123\nFor: Someone New", CREW, "999") == [("999", "#123\nFor: Someone New")]
+    assert R.route("#124\nFor: Felix", [], "999") == [("999", "#124\nFor: Felix")]   # no directory yet
+
+
+def test_the_group_brief_is_told_apart():
+    assert R.is_group_brief("[SPM Inbox Agent] GROUP BRIEF - Mon 30 Nov")
+    assert not R.is_group_brief("[SPM Inbox Agent] Update: 2 new RFQs")
+
+
 def test_the_agents_own_mail_is_never_business_mail():
     assert F.is_agent_mail("[SPM Inbox Agent] Morning report", "Someone <someone@example.com>")
     assert F.is_agent_mail("Feedback", "specialpiping+agent@gmail.com")

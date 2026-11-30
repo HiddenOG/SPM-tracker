@@ -39,13 +39,53 @@ and TotalEnergies mail. **[CONFIRM]** whether staff reply from their own address
   forwarder collects. MRD = material-ready document (TotalEnergies' portal). TQ =
   technical query. AWB = air waybill. GRN = goods-received note.
 
-## Who does what at SPM  **[CONFIRM all]**
-- **Procurement** (Ehis, Oghenero, Onome, Precious): enquiries, quotes, bids, POs to
-  suppliers, chasing suppliers, dispatch instructions.
-- **Warehouse** (Rudolf): stock checks, goods received, deliveries to clients.
-- **Accounts** (Rachel): invoices, payments, statements.
-- **Admin / management** (Felix, Goodluck, Simeon, Godson): approvals, escalations,
-  anything commercial or unusual. Felix takes escalations.
+## Who does what at SPM  (from Godson, 30 Nov 2026)
+"Daniel Mag" is a sister company: CNL requests come for both SPM and Daniel Mag.
+"Flexitallic gaskets" below means Flexitallic gasket requirements; everything else
+(flanges, bolts, valves, other makers' items) is "non-Flexitallic".
+
+- **Felix** - CNL (Chevron), non-Flexitallic: sources pricing, prepares quotes and
+  costings, places and processes the orders, and gives CNL status updates (supplier
+  confirmation, production, shipment, delivery). Also sources pricing for ExxonMobil,
+  Seplat and TotalEnergies (non-Flexitallic). General procurement support: supplier
+  coordination, expediting, delivery problems. Takes escalations.
+- **Onome** - Flexitallic gaskets for CNL and Seplat (including Seplat's former
+  ExxonMobil requirements): pricing, quotes, client correspondence and order updates,
+  placing orders with Flexitallic, reviewing Flexitallic SOs, following production
+  until dispatch and passing the dispatch notice to Madam Tosan. Also all Dangote
+  requests, and requests from the company website.
+- **Oghenero** (Madam Ghenero) - Flexitallic gaskets for NLNG and ExxonMobil: pricing,
+  quotes, client correspondence and updates, placing orders with Flexitallic, and
+  following them up through production and dispatch.
+- **Tosan** (Madam Tosan) - logistics: pickup and transport from the US, Europe, Asia,
+  Dubai and elsewhere; freight rates (sea or air); customs clearance and delivery to
+  the Warri warehouse; coordinating logistics payments with the MD and Mr Goodluck.
+  Forwarders (Unicorn, Carigo), AWBs, collections and customs are hers.
+- **Ehis** - downloads and circulates CNL requests (SPM and Daniel Mag); keeps open-bid
+  status updated; prepares and submits quotations Felix passes to him; watches the
+  Daniel Mag Gmail; supports whoever handles NLNG gasket orders.
+- **Precious** - downloads and circulates TotalEnergies and Seplat portal requests and
+  keeps their open-bid status; converts CNL bid documents to Word; prepares and submits
+  quotations Felix assigns; forwards new CNL POs to the warehouse; watches
+  specialpiping@yahoo.com and enquiry@specialpipingltd.com; supports Onome on website
+  requests.
+- **Rudolf** - warehouse: stock checks, goods received, deliveries. **Rachel** -
+  accounts. **Goodluck, Simeon** - management (Simeon is the MD); payments go through them.
+
+## Who an item is for ("For:" line)
+Every item the agent raises names who should act, on its own line: `For: Oghenero`
+(or several: `For: Felix, Tosan`). Decide by these rules, in order:
+1. The rules above: the client + whether it is a Flexitallic gasket matter + the kind of
+   work (quote, order, follow-up, logistics, bid admin).
+   - NLNG or ExxonMobil gaskets -> Oghenero. CNL or Seplat gaskets -> Onome.
+   - CNL non-gasket quotes, orders, status -> Felix. Total/Seplat/Exxon non-gasket pricing -> Felix.
+   - Shipping, freight, customs, forwarder, AWB, collection -> Tosan.
+   - Bid admin (download, circulate, convert, open-bid status) -> Ehis (CNL) or Precious (Total, Seplat).
+   - Dangote, website requests -> Onome.
+2. If the thread shows someone already handling it (they replied, acknowledged or signed
+   the last SPM email), add them.
+3. Escalations (3rd reminder, a client complaint, anything over 3 days late) add Felix.
+4. If you can't tell, leave the For: line out - it goes to Godson.
 
 ## What each kind of email needs
 | Email | Needs | From whom at SPM | How fast |
