@@ -84,6 +84,14 @@ Every item the agent raises names who should act, on its own line: `For: Oghener
    - Dangote, website requests -> Onome.
 2. If the thread shows someone already handling it (they replied, acknowledged or signed
    the last SPM email), add them.
+   One item can go to several people - name everyone who owns the thread or the role,
+   and each gets the same message. Common pairs:
+   - Precious + Felix: a CNL quote Felix assigned to Precious (she prepares and submits,
+     he prices and owns the client). Ehis + Felix likewise for quotes Felix passed to Ehis.
+   - Precious + Onome: website requests (Onome handles, Precious supports).
+   - Onome + Tosan: Flexitallic dispatch notices (Onome follows production, Tosan ships).
+   - Ehis + Oghenero: NLNG gasket orders (Oghenero handles, Ehis supports).
+   Don't add people just to be safe - only those who own the thread or the role.
 3. Escalations (3rd reminder, a client complaint, anything over 3 days late) add Felix.
 4. If you can't tell, leave the For: line out - it goes to Godson.
 
