@@ -75,7 +75,9 @@ def not_linked(exc) -> bool:
     """A send failed because this agent isn't linked to WhatsApp (logged out,
     or still starting) - not a problem with the message itself."""
     s = str(exc).lower()
-    return "device jid" in s or "not logged in" in s or "not connected" in s
+    # "unknown user server ''" came the moment WhatsApp unlinked it on 30 Nov.
+    return ("device jid" in s or "not logged in" in s or "not connected" in s
+            or "unknown user server ''" in s)
 
 
 _raw_session = os.environ.get("WA_SESSION_DB", "").strip()
@@ -90,6 +92,12 @@ ASK_ROLES = {"admin", "procurement", "accounts", "expeditor"}
 # A question older than this when it arrives (the agent was offline) is left
 # alone: the answer would land long after anyone was waiting for it.
 MAX_AGE_SECS = 30 * 60
+# A new number on an unofficial link gets unlinked by WhatsApp if it messages
+# people in bursts (it happened twice on 30 Nov 2026). Queued messages go one
+# at a time, this many seconds apart, and at most this many an hour to staff
+# (the staff group and copy_all people aren't counted).
+OUTBOX_GAP = int(os.environ.get("WA_OUTBOX_GAP", "45"))
+OUTBOX_PER_HOUR = int(os.environ.get("WA_OUTBOX_PER_HOUR", "10"))
 # How far back the chat goes with each question, so "and the one before?"
 # works. Only messages to and from the agent are kept (see the migration).
 HISTORY_HOURS = 12
@@ -221,6 +229,49 @@ def to_whatsapp(md: str) -> str:
 INBOX_CODE = re.compile(r"^\s*#?([A-HJ-NP-Za-hj-np-z]\d{1,3})\b")
 # The cloud agent's codes ("#114 3", "#114 handled by phone") - the # is required.
 CLOUD_CODE = re.compile(r"^\s*#(\w{1,8})\b")
+
+
+def is_item_list(body: str) -> bool:
+    return str(body or "").lstrip().startswith("📋 Your open items")
+
+
+def pick_item(bodies: list, code: str) -> str:
+    """The full text of item #code from messages the relay sent - an owner's
+    own copy first, else Godson's copy without its '📋 Copy' label. Lists only
+    hold first lines, so they're skipped."""
+    tag = re.compile(rf"#{re.escape(code)}\b")
+    found = [b for b in bodies if b and tag.search(b) and not is_item_list(b)]
+    for b in found:
+        if not b.lstrip().startswith("📋"):
+            return b
+    for b in found:
+        first, _, rest = b.partition("\n")
+        return rest.strip() if first.startswith("📋 Copy") else b
+    return ""
+
+
+def item_question(question: str, name: str, item: str, code: str) -> str:
+    """A staff member's message, with the notification they're answering
+    (if any), as the model receives it."""
+    if not item:
+        return whatsapp_question(question, False, name)
+    on = f" (item #{code})" if code else ""
+    return (f"(Message from {name} in a private WhatsApp chat. They are answering this notification the "
+            f"SPM inbox agent sent them{on}:\n---\n{item}\n---\n"
+            f"You are talking TO {name}: call them 'you', never by name, and never offer to remind them. "
+            "Their words are also passed to the inbox agent, which keeps the item up to date. Reply to what they "
+            "said about this item, in one to four short lines: if they say it's done or handled, confirm and thank "
+            "them; if they ask something, look it up and answer; '1' means they want a reminder about this item "
+            "later (confirm when, e.g. 'I'll remind you at the next check'), '2' means "
+            "they want a draft reply, '3' means no reply is needed - confirm the inbox agent will act on it. If "
+            "they answered a list without saying which item, ask which #code. Never quote prices or amounts "
+            f"from emails here.)\n\n{question}")
+
+
+def outbox_order(rows: list) -> list:
+    """Urgent (🔴) messages first, then oldest first."""
+    return sorted(rows, key=lambda r: (not str(r.get("body") or "").lstrip().startswith("🔴"),
+                                       str(r.get("created_at") or "")))
 
 
 def brief_key(day) -> str:
@@ -379,6 +430,7 @@ class Agent:
         self.locks_lock = threading.Lock()
         self.paired_once = False
         self.scheduler_started = False
+        self.last_out = 0.0
         self._wire()
 
     # -- events -------------------------------------------------------------
@@ -498,13 +550,14 @@ class Agent:
             print(f"[whatsapp] ❌ answering {number}: {exc!r}", flush=True)
 
     def _handle_locked(self, msg, chat_jid, is_group, number, question):
-        # Someone in the agent's directory answering one of their items -
+        # Someone in the agent's directory (staff who get notifications) -
         # checked first, since not all of them have an SPM account.
         if not is_group:
             import agent_relay
             if agent_relay.enabled():
                 person = next((p for p in agent_relay.people() if p["whatsapp_number"] == number), None)
-                if person and self._cloud_feedback(msg, number, question, {"name": person["name"]}):
+                if person:
+                    self._staff_chat(msg, chat_jid, number, question, person)
                     return
         user = find_user(number)
         if user is None:
@@ -591,6 +644,76 @@ class Agent:
         inbox_runner.request("Godson answered", urgent=True)
         return True
 
+    def _staff_chat(self, msg, chat_jid: str, number: str, question: str, person: dict):
+        """A private message from someone who gets notifications. If it answers
+        one (a reply to it, or '#code ...'), their words go to the inbox agent
+        and the AI answers with that item in mind; otherwise it's a normal
+        question, answered the same way."""
+        import agent_relay
+        user = find_user(number) or {"sub": None, "email": "", "role": "staff", "name": person["name"],
+                                     "price_formula": {}}
+        fresh = log_message({"wa_message_id": msg.Info.ID, "chat_jid": chat_jid, "is_group": False,
+                             "direction": "in", "sender_number": number, "user_id": user["sub"],
+                             "user_name": person["name"], "body": question})
+        if not fresh:
+            return
+        code, item = self._item_for(msg, question)
+        passed = None
+        if code:
+            try:
+                agent_relay.send_feedback(code, question, person["name"])
+                passed = True
+                print(f"[whatsapp] {person['name']} on #{code} -> inbox agent: {question[:80]}", flush=True)
+            except Exception as exc:
+                passed = False
+                print(f"[whatsapp] ❌ feedback email: {exc!r}", flush=True)
+        history = recent_history(chat_jid, False)
+        if history and history[-1]["role"] == "user":
+            history = history[:-1]
+        print(f"[whatsapp] {person['name']}: {question[:120]}", flush=True)
+        self._typing(msg, True)
+        started = time.time()
+        try:
+            if wants_brief(question) and not code:
+                import whatsapp_brief
+                reply = whatsapp_brief.todays_brief()
+            else:
+                reply = answer(item_question(question, person["name"], item, code), history, user)
+        finally:
+            self._typing(msg, False)
+        if passed:
+            reply += f"\n\n✓ Passed to the inbox agent on #{code}."
+        elif passed is False:
+            reply += f"\n\n(I couldn't pass this to the inbox agent just now - please tell Godson about #{code}.)"
+        print(f"[whatsapp]   answered in {time.time() - started:.0f}s", flush=True)
+        self._reply(msg, reply, chat_jid, False, user)
+
+    def _item_for(self, msg, question: str) -> tuple[str, str]:
+        """(code, full item text) for the notification this message answers:
+        the message it replies to, or the '#code' it starts with. ('', '') if
+        it answers none."""
+        import agent_relay
+        from db import get_client
+        db = get_client()
+        typed = CLOUD_CODE.match(question)
+        quoted = msg.Message.extendedTextMessage.contextInfo.stanzaID
+        body = ""
+        try:
+            if quoted:
+                row = (db.table("whatsapp_outbox").select("body,source").eq("wa_message_id", quoted)
+                       .limit(1).execute().data or [None])[0]
+                if row and str(row.get("source") or "").startswith("relay:"):
+                    body = row["body"] or ""
+            code = typed.group(1) if typed else ("" if is_item_list(body) else agent_relay.code_in(body))
+            if code and (not body or is_item_list(body) or typed):
+                rows = (db.table("whatsapp_outbox").select("body").like("source", "relay:%")
+                        .like("body", f"%#{code}%").order("created_at", desc=True).limit(10).execute().data or [])
+                body = pick_item([r["body"] for r in rows], code) or body
+        except Exception as exc:
+            print(f"[whatsapp] couldn't find the item: {exc!r}", flush=True)
+            return (typed.group(1) if typed else ""), body
+        return code, body
+
     def _cloud_feedback(self, msg, number: str, text: str, user: dict) -> bool:
         """Godson answering the cloud agent: a reply to a relayed report
         message, or a message starting with '#code'. Emailed to the agent's
@@ -662,17 +785,32 @@ class Agent:
             time.sleep(30)
 
     def _send_outbox(self):
-        """Send what other parts of the system asked to send (whatsapp_outbox),
-        oldest first - the inbox agent's runs post their messages there."""
+        """Send what other parts of the system asked to send (whatsapp_outbox):
+        ONE message per call, OUTBOX_GAP seconds apart, urgent first, and at
+        most OUTBOX_PER_HOUR an hour to staff - bursts get the number unlinked."""
+        import agent_relay
         from db import get_client
         from neonize.utils.jid import build_jid
+        if time.time() - self.last_out < OUTBOX_GAP:
+            return
         db = get_client()
         try:
             rows = (db.table("whatsapp_outbox").select("*").is_("sent_at", "null").is_("error", "null")
-                    .order("created_at").limit(10).execute().data or [])
+                    .order("created_at").limit(50).execute().data or [])
         except Exception:
             return                                   # table not created yet
-        for r in rows:
+        if not rows:
+            return
+        free = {p["whatsapp_number"] for p in agent_relay.people() if p.get("copy_all")}
+        hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        recent = (db.table("whatsapp_outbox").select("to_chat").gte("sent_at", hour_ago).neq("body", "")
+                  .execute().data or [])
+        to_staff = sum(1 for x in recent if not x["to_chat"].endswith("@g.us") and x["to_chat"] not in free)
+        for r in outbox_order(rows):
+            counted = not r["to_chat"].endswith("@g.us") and r["to_chat"] not in free
+            if counted and to_staff >= OUTBOX_PER_HOUR:
+                continue                             # waits for the next hour
+            self.last_out = time.time()
             user, server = parse_chat(r["to_chat"] if "@" in r["to_chat"] else normalize_number(r["to_chat"]))
             try:
                 resp = self.client.send_message(build_jid(user, server), r["body"])
@@ -692,7 +830,7 @@ class Agent:
                     return
                 db.table("whatsapp_outbox").update({"error": str(exc)[:300]}).eq("id", r["id"]).execute()
                 print(f"[whatsapp] ❌ outbox: {exc!r}", flush=True)
-            time.sleep(2)                            # don't burst - looks less like a bot
+            return                                   # one per call
 
     def _maybe_brief(self):
         import whatsapp_brief

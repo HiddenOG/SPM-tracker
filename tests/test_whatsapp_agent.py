@@ -103,3 +103,29 @@ def test_a_send_while_logged_out_waits_instead_of_failing():
     assert W.not_linked(Exception("the store doesn't contain a device JID"))
     assert not W.not_linked(Exception("invalid JID 123"))
 
+
+
+def test_a_reply_finds_the_full_item_not_the_list():
+    lst = "📋 Your open items (3)\n🟡 NORMAL #101 SO line 3\nReply with the #code"
+    own = "🟡 NORMAL · #101 SO line 3\n*Who:* Flexitallic"
+    copy = "📋 Copy - sent to Onome\n🟡 NORMAL · #101 SO line 3\nFor: Onome\n*Who:* Flexitallic"
+    assert W.is_item_list(lst) and not W.is_item_list(own)
+    assert W.pick_item([lst, copy, own], "101") == own
+    assert W.pick_item([lst, copy], "101").startswith("🟡 NORMAL · #101")      # Godson's copy, label off
+    assert W.pick_item([lst], "101") == ""
+    assert W.pick_item([own], "10") == ""                                       # #10 is not #101
+
+
+def test_the_ai_is_told_which_notification_is_being_answered():
+    q = W.item_question("done, sent it this morning", "Felix", "🔴 URGENT · #130 Chevron chasing", "130")
+    assert "#130" in q and "Chevron chasing" in q and q.endswith("done, sent it this morning")
+    assert "Never quote prices" in q
+    plain = W.item_question("where is PO 0061416511?", "Tosan", "", "")
+    assert "notification" not in plain and plain.endswith("where is PO 0061416511?")
+
+
+def test_urgent_messages_leave_the_queue_first():
+    rows = [{"body": "🟡 NORMAL #1", "created_at": "1"}, {"body": "🔴 URGENT #2", "created_at": "2"},
+            {"body": "⚪ LOW #3", "created_at": "0"}]
+    assert [r["body"][-2:] for r in W.outbox_order(rows)] == ["#2", "#3", "#1"]
+    assert W.not_linked(Exception("failed to get device list: unknown user server ''"))
