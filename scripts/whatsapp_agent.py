@@ -235,37 +235,27 @@ def is_item_list(body: str) -> bool:
     return str(body or "").lstrip().startswith("📋 Your open items")
 
 
-def pick_item(bodies: list, code: str) -> str:
-    """The full text of item #code from messages the relay sent - an owner's
-    own copy first, else Godson's copy without its '📋 Copy' label. Lists only
-    hold first lines, so they're skipped."""
-    tag = re.compile(rf"#{re.escape(code)}\b")
-    found = [b for b in bodies if b and tag.search(b) and not is_item_list(b)]
-    for b in found:
-        if not b.lstrip().startswith("📋"):
-            return b
-    for b in found:
-        first, _, rest = b.partition("\n")
-        return rest.strip() if first.startswith("📋 Copy") else b
-    return ""
+def item_title(item: str) -> str:
+    """The notification's first line, without a '📋 Copy' label."""
+    lines = [l for l in str(item or "").strip().splitlines() if l.strip()]
+    if lines and lines[0].startswith("📋 Copy") and len(lines) > 1:
+        return lines[1].strip()
+    return lines[0].strip() if lines else ""
 
 
-def item_question(question: str, name: str, item: str, code: str) -> str:
+def item_question(question: str, name: str, item: str) -> str:
     """A staff member's message, with the notification they're answering
     (if any), as the model receives it."""
     if not item:
         return whatsapp_question(question, False, name)
-    on = f" (item #{code})" if code else ""
     return (f"(Message from {name} in a private WhatsApp chat. They are answering this notification the "
-            f"SPM inbox agent sent them{on}:\n---\n{item}\n---\n"
+            f"SPM inbox agent sent them:\n---\n{item}\n---\n"
             f"You are talking TO {name}: call them 'you', never by name, and never offer to remind them. "
-            "Their words are also passed to the inbox agent, which keeps the item up to date. Reply to what they "
-            "said about this item, in one to four short lines: if they say it's done or handled, confirm and thank "
-            "them; if they ask something, look it up and answer; '1' means they want a reminder about this item "
-            "later (confirm when, e.g. 'I'll remind you at the next check'), '2' means "
-            "they want a draft reply, '3' means no reply is needed - confirm the inbox agent will act on it. If "
-            "they answered a list without saying which item, ask which #code. Never quote prices or amounts "
-            f"from emails here.)\n\n{question}")
+            "Their words are also passed to the inbox agent, which keeps the item up to date. Reply like a helpful "
+            "colleague, in one to four short plain lines: if they say it's done or handled, confirm and thank them; "
+            "if they ask something, look it up and answer; if they want something done, say it's passed on. If they "
+            "answered a list without saying which item, ask which one. Never use item codes like #130. Never quote "
+            f"prices or amounts from emails here.)\n\n{question}")
 
 
 def outbox_order(rows: list) -> list:
@@ -659,11 +649,13 @@ class Agent:
             return
         code, item = self._item_for(msg, question)
         passed = None
-        if code:
+        if item:
             try:
-                agent_relay.send_feedback(code, question, person["name"])
+                about = "their open items list" if is_item_list(item) else item_title(item)
+                agent_relay.send_feedback(code, question, person["name"], about=about)
                 passed = True
-                print(f"[whatsapp] {person['name']} on #{code} -> inbox agent: {question[:80]}", flush=True)
+                print(f"[whatsapp] {person['name']} on {('#' + code) if code else about[:40]} -> inbox agent: "
+                      f"{question[:80]}", flush=True)
             except Exception as exc:
                 passed = False
                 print(f"[whatsapp] ❌ feedback email: {exc!r}", flush=True)
@@ -674,44 +666,39 @@ class Agent:
         self._typing(msg, True)
         started = time.time()
         try:
-            if wants_brief(question) and not code:
+            if wants_brief(question) and not item:
                 import whatsapp_brief
                 reply = whatsapp_brief.todays_brief()
             else:
-                reply = answer(item_question(question, person["name"], item, code), history, user)
+                reply = answer(item_question(question, person["name"], item), history, user)
         finally:
             self._typing(msg, False)
-        if passed:
-            reply += f"\n\n✓ Passed to the inbox agent on #{code}."
-        elif passed is False:
-            reply += f"\n\n(I couldn't pass this to the inbox agent just now - please tell Godson about #{code}.)"
+        if passed is False:
+            reply += "\n\n(I couldn't pass this on just now - please tell Godson.)"
         print(f"[whatsapp]   answered in {time.time() - started:.0f}s", flush=True)
         self._reply(msg, reply, chat_jid, False, user)
 
     def _item_for(self, msg, question: str) -> tuple[str, str]:
-        """(code, full item text) for the notification this message answers:
-        the message it replies to, or the '#code' it starts with. ('', '') if
-        it answers none."""
+        """(code, item text) for the notification this message replies to.
+        The code is kept in the message's source ('relay:<gmail id>:130'),
+        never shown. ('', '') when it isn't a reply to a notification."""
         import agent_relay
         from db import get_client
-        db = get_client()
-        typed = CLOUD_CODE.match(question)
         quoted = msg.Message.extendedTextMessage.contextInfo.stanzaID
-        body = ""
+        if not quoted:
+            return "", ""
         try:
-            if quoted:
-                row = (db.table("whatsapp_outbox").select("body,source").eq("wa_message_id", quoted)
-                       .limit(1).execute().data or [None])[0]
-                if row and str(row.get("source") or "").startswith("relay:"):
-                    body = row["body"] or ""
-            code = typed.group(1) if typed else ("" if is_item_list(body) else agent_relay.code_in(body))
-            if code and (not body or is_item_list(body) or typed):
-                rows = (db.table("whatsapp_outbox").select("body").like("source", "relay:%")
-                        .like("body", f"%#{code}%").order("created_at", desc=True).limit(10).execute().data or [])
-                body = pick_item([r["body"] for r in rows], code) or body
+            row = (get_client().table("whatsapp_outbox").select("body,source").eq("wa_message_id", quoted)
+                   .limit(1).execute().data or [None])[0]
         except Exception as exc:
             print(f"[whatsapp] couldn't find the item: {exc!r}", flush=True)
-            return (typed.group(1) if typed else ""), body
+            return "", ""
+        source = str((row or {}).get("source") or "")
+        if not source.startswith("relay:"):
+            return "", ""
+        body = row.get("body") or ""
+        parts = source.split(":")
+        code = parts[2] if len(parts) > 2 else ("" if is_item_list(body) else agent_relay.code_in(body))
         return code, body
 
     def _cloud_feedback(self, msg, number: str, text: str, user: dict) -> bool:

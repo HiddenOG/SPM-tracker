@@ -112,6 +112,19 @@ _ROUTING_LINE = re.compile(r"^\s*[*_]*\s*(for|responsible by role|handling in th
                            re.I | re.M)
 
 
+_ITEM_CODE = re.compile(r"(?<![\w/])#\d{1,4}\b[ \t]*")
+_OPTIONS_LINE = re.compile(r"^\s*[*_]*\s*reply\s+1\b.*$\n?", re.I | re.M)
+
+
+def readable(text: str) -> str:
+    """What people see: no '#130' item codes and no 'Reply 1 remind · 2 draft'
+    line - the relay remembers which item a message is, so replies still work."""
+    out = _OPTIONS_LINE.sub("", _ITEM_CODE.sub("", text or ""))
+    out = re.sub(r"·\s*·", "·", out)
+    out = re.sub(r"[ \t]*\((?:see|ref|re|also)?[ \t]*\)", "", out, flags=re.I)   # "(see #117)" left empty
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
 def for_staff(piece: str) -> str:
     """The item as its owner sees it: without the For: / Responsible by role: /
     Handling in thread: lines - they get it directly, so those say nothing."""
@@ -152,9 +165,9 @@ def kind(piece: str) -> str:
 
 
 def _bundle(items: list[str]) -> str:
-    lines = [i.strip().splitlines()[0].replace(" · ", " ", 1) for i in items]
+    lines = [readable(i.strip().splitlines()[0]).replace(" · ", " - ", 1) for i in items]
     return (f"📋 Your open items ({len(items)})\n" + "\n".join(lines)
-            + "\n\nReply with the #code and what you did or need, e.g. \"#101 done\".")
+            + "\n\nReply to this message if you've handled any of them or need help.")
 
 
 def plan(parts: list[str], crew: list[dict], fallback: str) -> list[tuple[str, str]]:
@@ -213,8 +226,9 @@ def relay_pending() -> int:
         if not is_report(r["subject"]):
             continue
         source = f"relay:{r['gmail_id']}"
-        if db.table("whatsapp_outbox").select("id").eq("source", source).limit(1).execute().data:
-            continue
+        if (db.table("whatsapp_outbox").select("id").eq("source", source).limit(1).execute().data
+                or db.table("whatsapp_outbox").select("id").like("source", f"{source}:%").limit(1).execute().data):
+            continue                                  # relayed already (items carry ":<code>")
         if not is_urgent(r["subject"]) and not in_hours():
             continue                                  # waits for the morning
         parts = pieces(_plain_text(r["gmail_id"]))
@@ -223,7 +237,7 @@ def relay_pending() -> int:
         if is_group_brief(r["subject"]):
             # The morning summary for everyone: the whole thing to the staff group.
             group = os.environ.get("WA_ALERT_CHAT", "").strip() or to
-            rows = [{"to_chat": group, "body": p, "source": source} for p in parts]
+            rows = [{"to_chat": group, "body": readable(p), "source": source} for p in parts]
         else:
             if crew is None:
                 crew = people()
@@ -231,8 +245,11 @@ def relay_pending() -> int:
             seen = {(s["to_chat"], s["body"]) for s in
                     (db.table("whatsapp_outbox").select("to_chat,body").gte("created_at", day).execute().data or [])}
             # The same message to the same person within a day is sent once.
-            rows = [{"to_chat": n, "body": t, "source": source}
-                    for n, t in plan(parts, crew, to) if (n, t) not in seen]
+            # The item's code rides in the source ("relay:<gmail id>:130"), not
+            # the text, so a reply to the message still finds its item.
+            rows = [{"to_chat": n, "body": readable(t),
+                     "source": f"{source}:{code_in(t)}" if code_in(t) and not t.startswith("📋 Your") else source}
+                    for n, t in plan(parts, crew, to) if (n, readable(t)) not in seen]
         if not rows:
             # Nothing new for anyone: mark the report relayed so it isn't read again.
             rows = [{"to_chat": to, "body": "", "source": source, "sent_at": datetime.now(timezone.utc).isoformat(),
@@ -245,12 +262,15 @@ def relay_pending() -> int:
     return queued
 
 
-def send_feedback(code: str, text: str, who: str = "Godson") -> None:
+def send_feedback(code: str, text: str, who: str = "Godson", about: str = "") -> None:
+    """`about` is the notification they answered (its title), so the agent
+    knows the item even when there's no code - e.g. a reply to a list."""
     user, pw = os.environ.get("GMAIL_EMAIL", ""), os.environ.get("GMAIL_APP_PASSWORD", "")
     if not (user and pw):
         raise RuntimeError("GMAIL_EMAIL and GMAIL_APP_PASSWORD must be set to send feedback")
     subject = f"{PREFIX} Feedback" + (f" #{code}" if code else "")
-    body = (f"{text}\n\n" + (f"Item: #{code}\n" if code else "Item: (none given - a general note)\n")
+    body = (f"{text}\n\n" + (f"Item: #{code}\n" if code else "Item: (no code - see 'Answering')\n")
+            + (f"Answering: {about}\n" if about else "")
             + f"From: {who}, on WhatsApp, {datetime.now(WAT):%a %d %b %H:%M} Lagos")
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"], msg["From"], msg["To"] = subject, f"Special Piping Materials <{user}>", FEEDBACK_TO

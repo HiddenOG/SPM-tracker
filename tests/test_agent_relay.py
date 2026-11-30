@@ -71,6 +71,15 @@ def test_staff_dont_see_the_routing_lines_but_godsons_copy_keeps_them():
     assert "*Handling in thread:* Felix" in sends["999"]
 
 
+def test_messages_show_no_item_codes_or_reply_options():
+    item = ("🔴 URGENT · #130 Chevron chasing three late POs\n*Who:* Chevron, PO 0061365256\n"
+            "*Needed now:* reply (see #117)\nReply 1 remind · 2 draft · 3 no reply needed")
+    assert R.readable(item) == ("🔴 URGENT · Chevron chasing three late POs\n*Who:* Chevron, PO 0061365256\n"
+                                "*Needed now:* reply")
+    lst = R._bundle(["🟡 NORMAL · #101 SO line 3\nFor: Onome", "⚪ LOW · #105 Cooperheat\nFor: Onome"])
+    assert "#" not in lst and "🟡 NORMAL - SO line 3" in lst
+
+
 def test_items_for_nobody_known_come_to_godson_unlabelled():
     assert R.route("Hi Godson, a short update.", CREW, "999") == [("999", "Hi Godson, a short update.")]
     assert R.route("#123\nFor: Someone New", CREW, "999") == [("999", "#123\nFor: Someone New")]
@@ -99,7 +108,7 @@ def test_many_items_for_one_person_come_as_one_list():
     felix = [t for n, t in R.plan(parts, CREW, "999") if n == "222"]
     assert len(felix) == 2                                          # the urgent one + one list
     lst = next(t for t in felix if t.startswith("📋 Your open items (6)"))
-    assert "#100 item 0" in lst and "What happened" not in lst
+    assert "🟡 NORMAL - item 0" in lst and "What happened" not in lst
     few = R.plan(parts[:3], CREW, "999")
     assert len([1 for n, _ in few if n == "222"]) == 3              # 3 or fewer still go one by one
 
