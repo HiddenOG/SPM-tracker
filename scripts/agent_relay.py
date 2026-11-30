@@ -127,6 +127,55 @@ def route(piece: str, crew: list[dict], fallback: str) -> list[tuple[str, str]]:
     return sends
 
 
+BUNDLE_AT = int(os.environ.get("INBOX_BUNDLE_AT", "3"))
+_KINDS = {"✅": "done", "🔴": "urgent", "🟡": "normal", "⚪": "low", "🧭": "decision"}
+
+
+def kind(piece: str) -> str:
+    """'done', 'urgent', 'normal', 'low', 'decision' or '' - from the item's
+    first line ('🔴 URGENT · #130 ...', '✅ DONE · #122 ...')."""
+    head = (piece or "").strip().splitlines()[0] if (piece or "").strip() else ""
+    for mark, k in _KINDS.items():
+        if head.startswith(mark) or head.upper().lstrip("*_ ").startswith(k.upper()):
+            return k
+    return ""
+
+
+def _bundle(items: list[str]) -> str:
+    lines = [i.strip().splitlines()[0].replace(" · ", " ", 1) for i in items]
+    return (f"📋 Your open items ({len(items)})\n" + "\n".join(lines)
+            + "\n\nReply with the #code and what you did or need, e.g. \"#101 done\".")
+
+
+def plan(parts: list[str], crew: list[dict], fallback: str) -> list[tuple[str, str]]:
+    """Every message one report becomes, kept from flooding anyone:
+    - DONE items go to nobody but the copy_all people (Godson) - staff only
+      hear about work still to do;
+    - urgent items always go one by one;
+    - when one person has more than BUNDLE_AT other items in the report,
+      those come as ONE list message (each item's first line) instead."""
+    copy_all = {p["whatsapp_number"] for p in crew if p.get("copy_all")}
+    out: list[tuple[str, str]] = []
+    held: dict[str, list[str]] = {}
+    for p in parts:
+        k = kind(p)
+        for n, t in route(p, crew, fallback):
+            if n in copy_all or n == fallback:
+                out.append((n, t))
+            elif k == "done":
+                continue
+            elif k == "urgent":
+                out.append((n, t))
+            else:
+                held.setdefault(n, []).append(t)
+    for n, items in held.items():
+        if len(items) > BUNDLE_AT:
+            out.append((n, _bundle(items)))
+        else:
+            out.extend((n, t) for t in items)
+    return out
+
+
 def in_hours(now: datetime | None = None) -> bool:
     h = (now or datetime.now(WAT)).astimezone(WAT).hour
     return HOURS[0] <= h < HOURS[1]
@@ -168,8 +217,18 @@ def relay_pending() -> int:
         else:
             if crew is None:
                 crew = people()
+            day = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+            seen = {(s["to_chat"], s["body"]) for s in
+                    (db.table("whatsapp_outbox").select("to_chat,body").gte("created_at", day).execute().data or [])}
+            # The same message to the same person within a day is sent once.
             rows = [{"to_chat": n, "body": t, "source": source}
-                    for p in parts for n, t in route(p, crew, to)]
+                    for n, t in plan(parts, crew, to) if (n, t) not in seen]
+        if not rows:
+            # Nothing new for anyone: mark the report relayed so it isn't read again.
+            rows = [{"to_chat": to, "body": "", "source": source, "sent_at": datetime.now(timezone.utc).isoformat(),
+                     "error": "nothing new"}]
+            db.table("whatsapp_outbox").insert(rows).execute()
+            continue
         db.table("whatsapp_outbox").insert(rows).execute()
         queued += len(rows)
         print(f"[relay] {len(rows)} message(s) from \"{r['subject'][:60]}\"", flush=True)

@@ -596,7 +596,8 @@ class Agent:
                    .limit(1).execute().data or [None])[0]
             if not row or not str(row.get("source") or "").startswith("relay:"):
                 return False
-            code = agent_relay.code_in(row["body"])
+            typed = CLOUD_CODE.match(text)          # a list message holds many codes: the typed one wins
+            code = typed.group(1) if typed else agent_relay.code_in(row["body"])
         else:
             m = CLOUD_CODE.match(text)
             if not m:

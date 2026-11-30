@@ -69,6 +69,33 @@ def test_items_for_nobody_known_come_to_godson_unlabelled():
     assert R.route("#124\nFor: Felix", [], "999") == [("999", "#124\nFor: Felix")]   # no directory yet
 
 
+def test_item_kinds_are_read_from_the_first_line():
+    assert R.kind("✅ DONE · #122 routing answered\nFor: Tosan") == "done"
+    assert R.kind("🔴 URGENT · #130 Chevron chasing") == "urgent"
+    assert R.kind("🟡 NORMAL · #101 SO line 3") == "normal"
+    assert R.kind("⚪ LOW · #105 Cooperheat") == "low"
+    assert R.kind("*URGENT* #9 something") == "urgent"
+    assert R.kind("That is all 34 open items.") == ""
+
+
+def test_done_items_reach_only_godson_and_urgent_always_goes_alone():
+    sends = R.plan(["✅ DONE · #122 answered\nFor: Tosan", "🔴 URGENT · #130 late POs\nFor: Felix"], CREW, "999")
+    assert not [t for n, t in sends if n == "333"]                 # Tosan hears nothing about done work
+    assert ("222", "🔴 URGENT · #130 late POs\nFor: Felix") in sends
+    assert len([1 for n, _ in sends if n == "999"]) == 2           # Godson still sees both
+
+
+def test_many_items_for_one_person_come_as_one_list():
+    parts = [f"🟡 NORMAL · #{100 + i} item {i}\nFor: Felix\nWhat happened: ..." for i in range(6)]
+    parts.append("🔴 URGENT · #130 late POs\nFor: Felix")
+    felix = [t for n, t in R.plan(parts, CREW, "999") if n == "222"]
+    assert len(felix) == 2                                          # the urgent one + one list
+    lst = next(t for t in felix if t.startswith("📋 Your open items (6)"))
+    assert "#100 item 0" in lst and "What happened" not in lst
+    few = R.plan(parts[:3], CREW, "999")
+    assert len([1 for n, _ in few if n == "222"]) == 3              # 3 or fewer still go one by one
+
+
 def test_the_group_brief_is_told_apart():
     assert R.is_group_brief("[SPM Inbox Agent] GROUP BRIEF - Mon 30 Nov")
     assert not R.is_group_brief("[SPM Inbox Agent] Update: 2 new RFQs")
