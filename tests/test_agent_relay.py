@@ -56,11 +56,19 @@ def test_the_for_line_is_read_however_it_is_written():
 
 def test_each_item_goes_to_its_people_and_godson_gets_a_labelled_copy():
     sends = R.route("#121 NLNG SO\nFor: Madam Ghenero", CREW, "999")
-    assert ("111", "#121 NLNG SO\nFor: Madam Ghenero") in sends
+    assert ("111", "#121 NLNG SO") in sends                         # the owner doesn't see the For: line
     copy = [t for n, t in sends if n == "999"]
     assert len(copy) == 1 and copy[0].startswith("📋 Copy - sent to Oghenero")
     two = R.route("#122 freight\nFor: Felix, Tosan", CREW, "999")
     assert {n for n, _ in two} == {"222", "333", "999"}
+
+
+def test_staff_dont_see_the_routing_lines_but_godsons_copy_keeps_them():
+    item = ("🔴 URGENT · #130 Chevron chasing\nFor: Felix\n*Responsible by role:* Felix\n"
+            "*Handling in thread:* Felix\n*Who:* Chevron\n*Needed now:* reply")
+    sends = dict(R.route(item, CREW, "999"))
+    assert sends["222"] == "🔴 URGENT · #130 Chevron chasing\n*Who:* Chevron\n*Needed now:* reply"
+    assert "*Handling in thread:* Felix" in sends["999"]
 
 
 def test_items_for_nobody_known_come_to_godson_unlabelled():
@@ -81,7 +89,7 @@ def test_item_kinds_are_read_from_the_first_line():
 def test_done_items_reach_only_godson_and_urgent_always_goes_alone():
     sends = R.plan(["✅ DONE · #122 answered\nFor: Tosan", "🔴 URGENT · #130 late POs\nFor: Felix"], CREW, "999")
     assert not [t for n, t in sends if n == "333"]                 # Tosan hears nothing about done work
-    assert ("222", "🔴 URGENT · #130 late POs\nFor: Felix") in sends
+    assert ("222", "🔴 URGENT · #130 late POs") in sends
     assert len([1 for n, _ in sends if n == "999"]) == 2           # Godson still sees both
 
 

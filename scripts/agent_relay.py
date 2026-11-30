@@ -108,6 +108,16 @@ def people() -> list[dict]:
         return []                                      # table not created yet
 
 
+_ROUTING_LINE = re.compile(r"^\s*[*_]*\s*(for|responsible by role|handling in thread)\s*[*_]*\s*:.*$\n?",
+                           re.I | re.M)
+
+
+def for_staff(piece: str) -> str:
+    """The item as its owner sees it: without the For: / Responsible by role: /
+    Handling in thread: lines - they get it directly, so those say nothing."""
+    return _ROUTING_LINE.sub("", piece).strip()
+
+
 def route(piece: str, crew: list[dict], fallback: str) -> list[tuple[str, str]]:
     """[(number, text)] for one item: its 'For:' people, plus a labelled copy
     for anyone marked copy_all who isn't already getting it. With nobody in
@@ -115,7 +125,7 @@ def route(piece: str, crew: list[dict], fallback: str) -> list[tuple[str, str]]:
     if not crew:
         return [(fallback, piece)] if fallback else []
     targets = match_people(for_names(piece), crew)
-    sends = [(p["whatsapp_number"], piece) for p in targets]
+    sends = [(p["whatsapp_number"], for_staff(piece)) for p in targets]
     got = {p["whatsapp_number"] for p in targets}
     for p in crew:
         if p.get("copy_all") and p["whatsapp_number"] not in got:
