@@ -180,10 +180,19 @@ def plan(parts: list[str], crew: list[dict], fallback: str) -> list[tuple[str, s
     copy_all = {p["whatsapp_number"] for p in crew if p.get("copy_all")}
     out: list[tuple[str, str]] = []
     held: dict[str, list[str]] = {}
+    sent_to: dict[str, list[tuple[str, str]]] = {}     # copy_all number -> [(person, title)]
     for p in parts:
         k = kind(p)
         for n, t in route(p, crew, fallback):
-            if n in copy_all or n == fallback:
+            if n in copy_all and t.startswith("📋 Copy"):
+                # Not a copy of every item (too many messages for one number):
+                # done items in full, the rest as one summary at the end.
+                if k == "done":
+                    out.append((n, p))
+                else:
+                    who = [x["name"] for x in match_people(for_names(p), crew) if not x.get("copy_all")]
+                    sent_to.setdefault(n, []).extend((w, _short(p)) for w in who)
+            elif n in copy_all or n == fallback:
                 out.append((n, t))
             elif k == "done":
                 continue
@@ -196,7 +205,29 @@ def plan(parts: list[str], crew: list[dict], fallback: str) -> list[tuple[str, s
             out.append((n, _bundle(items)))
         else:
             out.extend((n, t) for t in items)
+    for n, pairs in sent_to.items():
+        out.append((n, _summary(pairs)))
     return out
+
+
+def _short(piece: str) -> str:
+    """An item's title for Godson's summary: '🟡 New Chevron PO for flanges',
+    or 'open list (16)' for a 'Morning Felix - you still have 16 things open'."""
+    first = readable((piece or "").strip().splitlines()[0]) if (piece or "").strip() else ""
+    m = re.search(r"still have (\d+)", first, re.I)
+    if m and first.lower().startswith("morning"):
+        return f"open list ({m.group(1)})"
+    first = re.sub(r"^(\S+)\s+(URGENT|NORMAL|LOW)\s*[-·]\s*", r"\1 ", first)
+    return first[:80]
+
+
+def _summary(pairs: list[tuple[str, str]]) -> str:
+    """One message for Godson: who got what from this report."""
+    by: dict[str, list[str]] = {}
+    for who, title in pairs:
+        by.setdefault(who, []).append(title)
+    lines = [f"• {who}: " + "; ".join(titles) for who, titles in by.items()]
+    return "📋 Sent to the team from this report:\n" + "\n".join(lines)
 
 
 def in_hours(now: datetime | None = None) -> bool:

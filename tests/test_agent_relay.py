@@ -80,6 +80,19 @@ def test_messages_show_no_item_codes_or_reply_options():
     assert "#" not in lst and "🟡 NORMAL - SO line 3" in lst
 
 
+def test_godson_gets_one_summary_not_a_copy_of_each_item():
+    parts = ["Hi Godson, the morning report.",
+             "🟡 NORMAL - New Chevron PO for flanges\nFor: Felix",
+             "🔴 URGENT - Freight quote needed\nFor: Felix, Tosan",
+             "Morning Felix - you still have 16 things open:\n- a\n- b\nFor: Felix"]
+    godson = [t for n, t in R.plan(parts, CREW, "999") if n == "999"]
+    assert godson[0] == "Hi Godson, the morning report."                 # his own items still in full
+    assert len(godson) == 2 and not any(t.startswith("📋 Copy") for t in godson)
+    summary = godson[1]
+    assert "• Felix: 🟡 New Chevron PO for flanges; 🔴 Freight quote needed; open list (16)" in summary
+    assert "• Tosan: 🔴 Freight quote needed" in summary
+
+
 def test_items_for_nobody_known_come_to_godson_unlabelled():
     assert R.route("Hi Godson, a short update.", CREW, "999") == [("999", "Hi Godson, a short update.")]
     assert R.route("#123\nFor: Someone New", CREW, "999") == [("999", "#123\nFor: Someone New")]
