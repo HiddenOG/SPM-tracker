@@ -32,3 +32,6 @@ create table if not exists whatsapp_messages (
 
 create index if not exists idx_whatsapp_messages_chat
   on whatsapp_messages(chat_jid, created_at desc);
+
+-- Server-side only (service_role bypasses RLS); nothing for the public API.
+alter table whatsapp_messages enable row level security;
