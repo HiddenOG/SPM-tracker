@@ -93,6 +93,14 @@ def test_godson_gets_one_summary_not_a_copy_of_each_item():
     assert "• Tosan: 🔴 Freight quote needed" in summary
 
 
+def test_open_lists_get_an_empty_line_between_items():
+    lst = "Morning Felix - you still have these open:\nChevron late POs 0061365256 - reply\nKarden form - return it"
+    assert R.readable(lst) == ("Morning Felix - you still have these open:\n\n"
+                               "Chevron late POs 0061365256 - reply\n\nKarden form - return it")
+    item = "🟡 NORMAL - New Chevron PO\nChevron sent PO 0061525188.\nPlease forward it."
+    assert R.readable(item) == item                                   # ordinary items are left alone
+
+
 def test_items_for_nobody_known_come_to_godson_unlabelled():
     assert R.route("Hi Godson, a short update.", CREW, "999") == [("999", "Hi Godson, a short update.")]
     assert R.route("#123\nFor: Someone New", CREW, "999") == [("999", "#123\nFor: Someone New")]

@@ -122,7 +122,25 @@ def readable(text: str) -> str:
     out = _OPTIONS_LINE.sub("", _ITEM_CODE.sub("", text or ""))
     out = re.sub(r"·\s*·", "·", out)
     out = re.sub(r"[ \t]*\((?:see|ref|re|also)?[ \t]*\)", "", out, flags=re.I)   # "(see #117)" left empty
-    return re.sub(r"\n{3,}", "\n\n", out).strip()
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return spaced(out)
+
+
+def is_open_list(text: str) -> bool:
+    """A person's list of open items: 'Morning Felix - you still have these
+    open:' from the agent, or the relay's own '📋 Your open items'."""
+    first = (text or "").lstrip().split("\n", 1)[0]
+    return (first.startswith("📋 Your open items")
+            or bool(re.match(r"(good\s+)?(morning|afternoon|evening)\b", first, re.I)))
+
+
+def spaced(text: str) -> str:
+    """Open lists get an empty line between items, so they don't read as one block."""
+    if not is_open_list(text):
+        return text
+    head, _, rest = text.partition("\n")
+    lines = [l.strip() for l in rest.splitlines() if l.strip()]
+    return head + ("\n\n" + "\n\n".join(lines) if lines else "")
 
 
 def for_staff(piece: str) -> str:
