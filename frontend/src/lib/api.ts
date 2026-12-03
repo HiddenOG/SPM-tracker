@@ -67,6 +67,15 @@ export async function getBlob(path: string): Promise<Blob> {
   return res.blob()
 }
 
+/** POST JSON and get a file back (an export built on the server). */
+export async function postBlob(path: string, body: unknown): Promise<Blob> {
+  let res: Response
+  try { res = await fetch(path, { method: 'POST', headers: headers(), body: JSON.stringify(body) }) }
+  catch { throw new ApiError("Couldn't reach the server. Check the connection and try again.") }
+  if (!res.ok) throw await failure(res)
+  return res.blob()
+}
+
 /** Hand a file to the browser as a download. */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)

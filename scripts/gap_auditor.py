@@ -27,6 +27,7 @@ Stages checked:
   warehouse     so_sent_to_warehouse_at      (did we forward the SO to the warehouse?)
   delivery_req  delivery_requested_at        (did warehouse send REQUEST FOR DELIVERY?)
   delivered     delivered_at                 (did warehouse confirm completely delivered?)
+  cancelled     cancelled_at                 (is every order Chevron cancelled marked cancelled?)
 """
 
 import os
@@ -1009,7 +1010,7 @@ def main():
                         choices=["all", "sent_to_wh", "stock_check", "sc_raw",
                                  "spm_sent", "spm_po_num", "so_ack", "dispatch_rdy", "dispatch_ins",
                                  "ready_dispatch", "dispatched", "warehouse",
-                                 "delivery_req", "delivered", "flex_history"],
+                                 "delivery_req", "delivered", "flex_history", "cancelled"],
                         help="Which stage to audit (default: all)")
     args = parser.parse_args()
 
@@ -1182,6 +1183,22 @@ def main():
                 classification = {"added": FIXED, "missing": MISS}.get(v["status"], REAL)
                 _print_result("flex_history", so, f"SO={so} {v['status']}", classification, [])
                 totals[classification] += 1
+            print()
+
+        if args.stage in ("all", "cancelled"):
+            # Chevron's "PO ... is cancelled" notices (cancellation_listener).
+            # These arrive on Yahoo, not Gmail, so the scan opens its own
+            # connection. Any notice whose order exists but isn't cancelled is
+            # applied now. Notices for POs never in the system are left alone
+            # (imap_listener parks them in case the order turns up later).
+            print("=" * 60)
+            print("STAGE: cancelled (is every order Chevron cancelled marked cancelled?)")
+            print("=" * 60)
+            from cancellation_listener import scan_mailbox
+            for v in scan_mailbox(dry_run=False):
+                if v["outcome"] == "updated":
+                    _print_result("cancelled", v["po"], f"PO={v['po']} {v['from_status']} -> {v['to_status']}", FIXED, [])
+                    totals[FIXED] += 1
             print()
 
         print("=" * 60)

@@ -359,6 +359,34 @@ def process_message(client_db, msg_data: dict, known_senders: dict) -> None:
                     print(f"  Cancelled {outcome['po']}: "
                           f"{outcome['from_status']} -> {outcome['to_status']}")
                     return
+                # No order for this PO yet. It can still be created later -
+                # 0061324748 was cancelled at 06:37 on 17 Nov 2026 and its
+                # order was built at 08:05 from SPM's "this order has been
+                # cancelled" reply to the warehouse, then sat live. Park the
+                # notice so reconcile_po() applies it the moment the order
+                # appears. Most of these are old POs that never will; a parked
+                # row costs nothing.
+                if outcome and outcome.get("outcome") == "no_order_row":
+                    sync.park_email(
+                        message_id=message_id,
+                        kind="chevron_cancellation",
+                        po_number=outcome["po"],
+                        sender=sender_raw,
+                        subject=subject,
+                        email_date=sync.parse_email_date(msg),
+                        body_text=body_text,
+                    )
+                    client_db.table("processed_emails").upsert(
+                        {
+                            "message_id": message_id,
+                            "sender": sender_raw,
+                            "subject": subject,
+                            "processing_result": "cancellation_parked",
+                            "raw_notes": (f"Cancellation for PO {outcome['po']} parked "
+                                          f"(order not created yet)"),
+                        }, on_conflict="message_id").execute()
+                    print(f"  Parked cancellation for {outcome['po']} - no order yet")
+                    return
             except Exception as exc:
                 # Never let this stop the email being recorded below; an
                 # unrecorded email is reprocessed forever.

@@ -10,8 +10,14 @@ import './dashboard.css'
 /*
   Dashboard: the headline numbers, the year's supply pipeline, the latest
   orders and what happened most recently - Chevron and NLNG together.
-  The counts follow updateDashboard() in web/script.js exactly.
+  The counts follow updateDashboard() in web/script.js, with one deliberate
+  difference: a cancelled order was never delivered and was never business,
+  so it is left out of "Delivered" and "Total value" (the old page counted it
+  in both). It still counts as closed in the pipeline, which runs Notified →
+  Closed over every order.
 */
+
+const isCancelled = (o: { overall_status?: string }) => o.overall_status === 'cancelled'
 
 type Row = {
   key: string; id: string; client: 'Chevron' | 'NLNG'; po: string; desc: string
@@ -56,12 +62,17 @@ export default function DashboardPage() {
     const chSo = chevron.filter(o => o.so_received_at).length
     const nlSo = nlng.filter(o => o.so_received_at).length
     const usd = (v: unknown, cur?: string) => { const n = Number(v) || 0; return cur === 'NGN' ? n / r : n }
-    const value = chevron.reduce((s, o) => s + usd(o.po_amount, o.po_currency), 0)
-                + nlng.reduce((s, o) => s + usd(o.net_value, o.currency), 0)
+    const value = chevron.reduce((s, o) => s + (isCancelled(o) ? 0 : usd(o.po_amount, o.po_currency)), 0)
+                + nlng.reduce((s, o) => s + (isCancelled(o) ? 0 : usd(o.net_value, o.currency)), 0)
+    const chDone = chevron.filter(o => chevronClosed(o) && !isCancelled(o)).length
+    const nlDone = nlng.filter(o => nlngClosed(o) && !isCancelled(o)).length
+    // Every order the pipeline covers, by the year it reached us.
+    const years = [...chevron, ...nlng].map(o => Number((o.notification_received_at || '').slice(0, 4))).filter(Boolean)
     return {
       active: chActive.length + nlActive.length, chActive: chActive.length, nlActive: nlActive.length,
       closed: chevron.length - chActive.length + nlng.length - nlActive.length,
-      chClosed: chevron.length - chActive.length, nlClosed: nlng.length - nlActive.length,
+      done: chDone + nlDone, chDone, nlDone,
+      yFrom: years.length ? Math.min(...years) : 0, yTo: years.length ? Math.max(...years) : 0,
       so: chSo + nlSo, chSo, nlSo,
       value, rate: r,
       notified: chevron.length + nlng.length,
@@ -102,6 +113,8 @@ export default function DashboardPage() {
   const sync = lastSync ? lastSync.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '…'
   const n = (v: number | string) => loaded ? v : <span className="skel" />
 
+  const pipeTitle = !k.yFrom ? 'Supply pipeline'
+    : k.yFrom === k.yTo ? `${k.yTo} supply pipeline` : `${k.yFrom}–${k.yTo} supply pipeline`
   const value = k.value >= 1e6 ? `$${(k.value / 1e6).toFixed(1)}M` : `$${Math.round(k.value).toLocaleString()}`
   const stages = [
     { label: 'Notified', v: k.notified, tone: 'n' },
@@ -135,8 +148,8 @@ export default function DashboardPage() {
         </div>
         <div className="kpi card">
           <span className="kpi-lbl">Delivered</span>
-          <b className="kpi-val">{n(k.closed)}</b>
-          <span className="kpi-note">{k.chClosed} Chevron · {k.nlClosed} NLNG</span>
+          <b className="kpi-val">{n(k.done)}</b>
+          <span className="kpi-note">{k.chDone} Chevron · {k.nlDone} NLNG</span>
         </div>
         <div className="kpi card">
           <span className="kpi-lbl">SOs from Flexitallic</span>
@@ -145,8 +158,8 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <section className="pipe-wrap" aria-label="2026 supply pipeline">
-        <div className="sec-lbl">2026 supply pipeline</div>
+      <section className="pipe-wrap" aria-label={pipeTitle}>
+        <div className="sec-lbl">{pipeTitle}</div>
         <ol className="pipe">
           {stages.map(s => (
             <li key={s.label} className={`stage ${s.tone}`}>

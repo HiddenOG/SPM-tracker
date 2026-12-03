@@ -368,6 +368,14 @@ def test_fresh_is_what_bypasses_the_saved_story():
     assert "if not fresh:" in body
 
 
+def test_fresh_also_bypasses_the_ten_minute_copy():
+    """Rewrite within 10 minutes of a story being written returned that same
+    story from the in-memory copy, because only the saved-story branch looked
+    at fresh."""
+    body = _endpoint_src()
+    assert "cached = None if fresh else _SUMMARY_CACHE.get(summary_key)" in body
+
+
 def test_the_date_is_sent_on_every_path():
     """Saved, in-memory cached, and freshly written all have to report a date,
     or the footer shows nothing and the reader cannot judge the age."""

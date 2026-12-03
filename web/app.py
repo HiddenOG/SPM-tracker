@@ -717,22 +717,45 @@ def login(request: Request, body: dict = Body(default={})):
 
 # ── Orders ─────────────────────────────────────────────────────────────────────
 
+_PAGE = 1000  # the most rows the database hands back for one request
+
+
+def _all_rows(make_query) -> list:
+    """Every row of a query, read a page at a time.
+
+    A plain select stops at 1,000 rows without saying so. make_query builds a
+    fresh query each call (a query can't be reused once .range() is set) and
+    must give a stable order, or rows can repeat or go missing between pages.
+    """
+    rows: list = []
+    start = 0
+    while True:
+        page = make_query().range(start, start + _PAGE - 1).execute().data or []
+        rows.extend(page)
+        if len(page) < _PAGE:
+            return rows
+        start += _PAGE
+
+
 def _embed_so_line_items(orders: list) -> None:
-    so_numbers = list({o["so_number"] for o in orders if o.get("so_number")})
+    so_numbers = sorted({o["so_number"] for o in orders if o.get("so_number")})
     so_items_map: dict = {}
-    if so_numbers:
-        li_res = (
+    items: list = []
+    # Asked for in batches so the list of SO numbers never makes the request too long.
+    for i in range(0, len(so_numbers), 150):
+        batch = so_numbers[i:i + 150]
+        items += _all_rows(lambda: (
             get_client()
             .table("so_line_items")
-            .select("so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price")
-            .in_("so_number", so_numbers)
-            .execute()
-        )
-        for li in (li_res.data or []):
-            sn = li["so_number"]
-            so_items_map.setdefault(sn, []).append(li)
-        for sn in so_items_map:
-            so_items_map[sn].sort(key=lambda x: int(x.get("line_no") or 0))
+            .select("id,so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price")
+            .in_("so_number", batch)
+            .order("id")
+        ))
+    for li in items:
+        li.pop("id", None)
+        so_items_map.setdefault(li["so_number"], []).append(li)
+    for sn in so_items_map:
+        so_items_map[sn].sort(key=lambda x: int(x.get("line_no") or 0))
     for o in orders:
         o["so_line_items"] = so_items_map.get(o.get("so_number"), [])
 
@@ -740,11 +763,10 @@ def _embed_so_line_items(orders: list) -> None:
 @app.get("/api/orders")
 def get_orders(user: dict = Depends(verify_jwt)):
     try:
-        result = (
+        orders = _all_rows(lambda: (
             get_client().table("orders").select(ORDER_COLS)
-            .order("notification_received_at", desc=True).execute()
-        )
-        orders = result.data or []
+            .order("notification_received_at", desc=True).order("id")
+        ))
         _embed_so_line_items(orders)
         return _ok(orders)
     except Exception as exc:
@@ -755,11 +777,10 @@ def get_orders(user: dict = Depends(verify_jwt)):
 @app.get("/api/nlng_orders")
 def get_nlng_orders(user: dict = Depends(verify_jwt)):
     try:
-        result = (
+        orders = _all_rows(lambda: (
             get_client().table("nlng_orders").select(NLNG_ORDER_COLS)
-            .order("notification_received_at", desc=True).execute()
-        )
-        orders = result.data or []
+            .order("notification_received_at", desc=True).order("id")
+        ))
         _embed_so_line_items(orders)
         return _ok(orders)
     except Exception as exc:
@@ -770,12 +791,14 @@ def get_nlng_orders(user: dict = Depends(verify_jwt)):
 @app.get("/api/so_line_items")
 def get_so_line_items(user: dict = Depends(verify_jwt)):
     try:
-        result = (
+        rows = _all_rows(lambda: (
             get_client().table("so_line_items")
-            .select("so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price")
-            .execute()
-        )
-        return _ok(result.data or [])
+            .select("id,so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price")
+            .order("id")
+        ))
+        for r in rows:
+            r.pop("id", None)
+        return _ok(rows)
     except Exception as exc:
         print(f"  [error] get_so_line_items: {exc}")
         raise HTTPException(status_code=500, detail="Server error")
@@ -1807,7 +1830,10 @@ def email_summarize(order_id: str, type: str = "chevron", fresh: int = 0,
         raise HTTPException(status_code=503, detail="No AI key configured (ANTHROPIC_API_KEY or GROQ_API_KEY)")
 
     summary_key = f"{order_id}:{type}"
-    cached = _SUMMARY_CACHE.get(summary_key)
+    # Rewrite (fresh) skips this copy too. It used to be checked either way, so
+    # pressing Rewrite within 10 minutes of a story being written handed back
+    # the same story - usually just when someone wanted the new email in it.
+    cached = None if fresh else _SUMMARY_CACHE.get(summary_key)
     if cached:
         cached_at, cached_text = cached
         if time.time() - cached_at < _SUMMARY_CACHE_TTL:
@@ -2436,6 +2462,9 @@ _EMAIL_OK_RESULTS = {
     # so they don't belong in the report (unlike a bare "no_match", which
     # can also mean a handler genuinely failed to find its match).
     "rescan_checked_no_match", "skipped_irrelevant",
+    # A Chevron cancellation for a PO with no order yet, kept for when it has
+    # one (imap_listener). Usually an old PO that never will - not a problem.
+    "cancellation_parked",
 }
 # Even a "good" result value counts as suspicious if its own notes admit
 # nothing actually got stamped — the exact shape a subject-matching typo
@@ -4326,6 +4355,68 @@ def get_quotation_xlsx(quote_id: str, user: dict = Depends(verify_jwt)):
     except Exception as exc:
         print(f"  [error] get_quotation_xlsx: {exc}")
         raise HTTPException(status_code=500, detail="XLSX generation failed")
+
+
+# A plain number Excel can add up. A leading zero is NOT one: Chevron PO
+# numbers (0061419934) have to stay text, or Excel drops the zeros - which is
+# what the old CSV export did.
+_XLSX_NUMBER_RE = re.compile(r"^-?(0|[1-9]\d{0,14})(\.\d+)?$")
+
+
+@app.post("/api/export_table_xlsx")
+def export_table_xlsx(body: dict = Body(default={}), user: dict = Depends(verify_jwt)):
+    """A table the page already has on screen, as a real .xlsx.
+
+    The page sends {filename, headers, rows} built from its own columns, so the
+    file holds exactly what the table shows. Everything arrives as text and is
+    written as text, except plain numbers.
+    """
+    try:
+        import openpyxl
+        from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+        from openpyxl.styles import Font
+
+        headers = [str(h) for h in (body.get("headers") or [])][:200]
+        rows = body.get("rows") or []
+        if not headers or not isinstance(rows, list) or len(rows) > 50000:
+            raise HTTPException(status_code=400, detail="headers and up to 50,000 rows are required")
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Export"
+        ws.append(headers)
+        for c in ws[1]:
+            c.font = Font(bold=True)
+
+        widths = [len(h) for h in headers]
+        for r, row in enumerate(rows, start=2):
+            for col, raw in enumerate((row or [])[:len(headers)], start=1):
+                v = ILLEGAL_CHARACTERS_RE.sub("", "" if raw is None else str(raw))
+                cell = ws.cell(row=r, column=col)
+                if _XLSX_NUMBER_RE.match(v):
+                    cell.value = float(v) if "." in v else int(v)
+                else:
+                    cell.value = v
+                    # Text that starts like a formula stays text.
+                    cell.data_type = "s"
+                widths[col - 1] = max(widths[col - 1], min(len(v), 60))
+        for i, w in enumerate(widths, start=1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w + 2
+        ws.freeze_panes = "A2"
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        name = re.sub(r"[^\w\-]", "_", str(body.get("filename") or "export"))[:80] + ".xlsx"
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-cache"},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"  [error] export_table_xlsx: {exc}")
+        raise HTTPException(status_code=500, detail="Excel export failed")
 
 
 @app.post("/api/quotations/{quote_id}/import_prices")

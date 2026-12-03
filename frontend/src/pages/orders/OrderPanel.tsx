@@ -494,18 +494,27 @@ function Compose({ client, o, onClose }: { client: Client; o: O; onClose: () => 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [sent, setSent] = useState(false)
+  // Teams that already have it. If one of several fails, Send again only goes
+  // to the rest - it used to resend to everyone, so they got it twice.
+  const [delivered, setDelivered] = useState<Set<string>>(new Set())
 
   const submit = async () => {
     if (!to.size || !subject.trim() || !body.trim()) { setErr('Pick who it goes to, and write a subject and a message.'); return }
     setBusy(true); setErr('')
-    try {
-      await Promise.all([...to].map(role => send('POST', '/api/messages', {
-        to_role: role, subject: subject.trim(), body: body.trim(), message_type: 'availability_check',
-        order_id: o.id, order_client: client, po_pdf_url: o.pdf_url || undefined,
-      })))
-      setSent(true)
-      setTimeout(onClose, 1100)
-    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    const pending = [...to].filter(r => !delivered.has(r))
+    const results = await Promise.allSettled(pending.map(role => send('POST', '/api/messages', {
+      to_role: role, subject: subject.trim(), body: body.trim(), message_type: 'availability_check',
+      order_id: o.id, order_client: client, po_pdf_url: o.pdf_url || undefined,
+    })))
+    const now = new Set(delivered)
+    const failed: string[] = []
+    results.forEach((r, i) => (r.status === 'fulfilled' ? now.add(pending[i]) : failed.push(pending[i])))
+    setDelivered(now)
+    setBusy(false)
+    if (!failed.length) { setSent(true); setTimeout(onClose, 1100); return }
+    const reason = (results.find(r => r.status === 'rejected') as PromiseRejectedResult).reason as Error
+    setErr(`Not sent to ${failed.join(', ')}: ${reason.message}` +
+      (now.size ? ` (${[...now].join(', ')} already ${now.size === 1 ? 'has' : 'have'} it). Send again to retry.` : ''))
   }
 
   return (

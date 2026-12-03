@@ -3,8 +3,9 @@ import { useSearchParams } from 'react-router-dom'
 import { useOrders } from '../../lib/data'
 import {
   type ChevronOrder, type NlngOrder, CHIP_STAGES, CLOSED_STATUSES, NLNG_CHIP_STAGES,
-  nlngClosed, poPromisedDate,
+  nlngClosed, poPromisedDate, todayLocal,
 } from '../../lib/orders'
+import { postBlob, saveBlob } from '../../lib/api'
 import { usePopover } from '../../lib/usePopover'
 import Pager from '../../lib/Pager'
 import { CHEVRON_COLS, NLNG_COLS, type Col, type Order } from './columns'
@@ -95,14 +96,17 @@ function ColumnsMenu<O>({ all, shown, onChange }: { all: Col<O>[]; shown: string
   )
 }
 
-function csvDownload<O>(rows: O[], cols: Col<O>[], name: string) {
-  const q = (s: string) => '"' + s.replace(/"/g, '""') + '"'
-  const lines = [cols.map(c => q(c.label)).join(','), ...rows.map(o => cols.map(c => q(c.csv(o))).join(','))]
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }))
-  a.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  URL.revokeObjectURL(a.href)
+/*
+  A real Excel file, built on the server from the rows here. It was a CSV,
+  which Excel opened with Chevron PO numbers stripped of their leading zeros
+  (0061419934 → 61419934) and ₦ / → turned to junk.
+*/
+async function xlsxDownload<O>(rows: O[], cols: Col<O>[], name: string) {
+  const filename = `${name}-${todayLocal()}`
+  const blob = await postBlob('/api/export_table_xlsx', {
+    filename, headers: cols.map(c => c.label), rows: rows.map(o => cols.map(c => c.csv(o))),
+  })
+  saveBlob(blob, filename + '.xlsx')
 }
 
 export default function OrdersPage() {
@@ -188,9 +192,16 @@ export default function OrdersPage() {
   })
   const toggleOne = (id: string) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
 
-  const exportCsv = () => {
-    const picked = selected.size ? rows.filter(o => selected.has(String(o.id))) : rows
-    csvDownload(picked, allCols, client === 'nlng' ? 'nlng-orders' : 'orders')
+  // Ticked orders a filter has hidden don't count: the button says how many
+  // will really be in the file.
+  const picked = rows.filter(o => selected.has(String(o.id)))
+  const [exporting, setExporting] = useState(false)
+  const [exportErr, setExportErr] = useState('')
+  const exportXlsx = async () => {
+    setExporting(true); setExportErr('')
+    try { await xlsxDownload(picked.length ? picked : rows, allCols, client === 'nlng' ? 'nlng-orders' : 'orders') }
+    catch (e) { setExportErr((e as Error).message) }
+    finally { setExporting(false) }
   }
   const refresh = async () => { setRefreshing(true); await reload(); setRefreshing(false) }
 
@@ -205,6 +216,7 @@ export default function OrdersPage() {
           <h1>Orders</h1>
           {error ? <p className="err-note">Couldn’t load orders: {error}</p>
             : <p>{loaded ? (filtered ? `${rows.length} of ${total} ` : `${total} `) + (client === 'nlng' ? 'NLNG' : 'Chevron') + ' purchase orders' : 'Loading orders…'}</p>}
+          {exportErr && <p className="err-note">Couldn’t export: {exportErr}</p>}
         </div>
         <div className="ph-side">
           <div className="seg" role="tablist" aria-label="Client">
@@ -215,9 +227,9 @@ export default function OrdersPage() {
             <svg className={refreshing ? 'spin' : ''} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" /></svg>
             Refresh
           </button>
-          <button type="button" className="btn" onClick={exportCsv} disabled={!rows.length}>
+          <button type="button" className="btn" onClick={exportXlsx} disabled={!rows.length || exporting} title={exportErr || undefined}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
-            {selected.size ? `Export ${selected.size}` : 'Export'}
+            {exporting ? 'Exporting…' : picked.length ? `Export ${picked.length}` : 'Export'}
           </button>
         </div>
       </div>

@@ -88,6 +88,56 @@ def test_closure_kind_derives_as_closed():
     assert derive_status(order) == "closed"
 
 
+def _reconcile_with(monkeypatch, parked_rows, order_exists=True):
+    """Run sync.reconcile_po against a fake database; return what it did."""
+    import sync
+    import cancellation_listener as cl
+
+    class _Q:
+        def __init__(self, rows): self.rows = rows
+        def select(self, *a, **k): return self
+        def eq(self, *a): return self
+        def execute(self): return type("R", (), {"data": self.rows})()
+
+    order = [{"id": "o1", "acknowledgment_status": "acknowledged"}] if order_exists else []
+    monkeypatch.setattr(sync, "get_client", lambda: type("C", (), {"table": staticmethod(lambda n: _Q(order))})())
+    monkeypatch.setattr(sync, "get_parked_for_po", lambda po: parked_rows)
+    deleted, recorded = [], []
+    monkeypatch.setattr(sync, "delete_parked", deleted.append)
+    monkeypatch.setattr(cl, "record_cancellation", lambda c, parsed, when: recorded.append((parsed["po_number"], when)))
+    applied = sync.reconcile_po("0061419934")
+    return applied, deleted, recorded
+
+
+def test_a_parked_cancellation_is_applied_once_the_order_exists(monkeypatch):
+    """0061324748: Chevron's notice came at 06:37, the order was only built at
+    08:05, so the notice found nothing to cancel and was dropped. Parked now,
+    and applied the moment the order appears."""
+    parked = [{"id": "p1", "kind": "chevron_cancellation", "subject": "Chevron Order PO1",
+               "body_text": CANCEL, "email_date": "2026-11-17T07:35:24+00:00"}]
+    applied, deleted, recorded = _reconcile_with(monkeypatch, parked)
+    assert applied == 1
+    assert recorded == [("0061419934", "2026-11-17T07:35:24+00:00")]
+    assert deleted == ["p1"]
+
+
+def test_a_parked_cancellation_waits_while_there_is_no_order(monkeypatch):
+    parked = [{"id": "p1", "kind": "chevron_cancellation", "subject": "s",
+               "body_text": CANCEL, "email_date": "2026-11-17T07:35:24+00:00"}]
+    applied, deleted, recorded = _reconcile_with(monkeypatch, parked, order_exists=False)
+    assert (applied, deleted, recorded) == (0, [], [])
+
+
+def test_an_unreadable_parked_notice_is_cleared_not_applied(monkeypatch):
+    """A body that no longer parses must not cancel anything, and must not sit
+    in the parking table forever either."""
+    parked = [{"id": "p1", "kind": "chevron_cancellation", "subject": "s",
+               "body_text": EVENT, "email_date": "2026-11-17T07:35:24+00:00"}]
+    applied, deleted, recorded = _reconcile_with(monkeypatch, parked)
+    assert recorded == []
+    assert deleted == ["p1"]
+
+
 def test_nothing_can_advance_past_cancelled():
     """advance_status only touches rows ranking BELOW the target, and
     'cancelled' outranks everything, so it can never be moved off."""
