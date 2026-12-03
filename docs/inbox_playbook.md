@@ -69,8 +69,12 @@ and TotalEnergies mail. **[CONFIRM]** whether staff reply from their own address
   quotations Felix assigns; forwards new CNL POs to the warehouse; watches
   specialpiping@yahoo.com and enquiry@specialpipingltd.com; supports Onome on website
   requests.
-- **Rudolf** - warehouse: stock checks, goods received, deliveries. **Rachel** -
-  accounts. **Goodluck, Simeon** - management (Simeon is the MD); payments go through them.
+- **Rachel** (Mrs Rachel) and **Goodluck** (Mr Goodluck) - accounts: invoicing (to
+  clients and from suppliers), sales orders, shipping and freight costs, bank statements,
+  payments and remittances, proformas, credit/payment forms. Both get every accounts item.
+  Goodluck is also management. (From Godson, 3 Dec 2026.)
+- **Rudolf** - warehouse: stock checks, goods received, deliveries. **Simeon** - the MD;
+  payments go through him and Mr Goodluck.
 
 ## Who an item is for ("For:" line)
 Every item the agent raises names who should act, on its own line: `For: Oghenero`
@@ -82,6 +86,9 @@ Every item the agent raises names who should act, on its own line: `For: Oghener
    - Shipping, freight, customs, forwarder, AWB, collection -> Tosan.
    - Bid admin (download, circulate, convert, open-bid status) -> Ehis (CNL) or Precious (Total, Seplat).
    - Dangote, website requests -> Onome.
+   - Accounts (invoices, sales orders, shipping/freight costs, bank statements, payments,
+     proformas, credit card / payment forms) -> Rachel, Goodluck. Add the buyer who owns the
+     order when they must act too (e.g. Felix + Rachel + Goodluck for a Chevron invoice query).
 2. If the thread shows someone already handling it (they replied, acknowledged or signed
    the last SPM email), add them.
    One item can go to several people - name everyone who owns the thread or the role,
@@ -108,7 +115,7 @@ Every item the agent raises names who should act, on its own line: `For: Oghener
 | Flexitallic quote / offer | price it for the client | procurement | 1-2 days, or the client deadline |
 | Flexitallic "packed / ready" | send dispatch instructions | procurement | within 2 working days |
 | Forwarder (Unicorn) asks something | reply | procurement | same day |
-| Invoice / payment / statement | handle | accounts | 3 working days **[CONFIRM]** |
+| Invoice / payment / statement / shipping cost | handle | Rachel, Goodluck | 3 working days **[CONFIRM]** |
 | Supplier notices (price increase, holidays) | nobody needs to reply; admin should know | admin | no reply |
 | Newsletters, marketing, system notices | ignore | - | - |
 
