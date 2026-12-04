@@ -4,7 +4,7 @@ import { useOrders } from '../../lib/data'
 import {
   type ChevronOrder, type NlngOrder, type OtdClass,
   chevronStage, dateMidnight, fmtDur, inReceivedPeriod, nlngOtdStage, otdClass, otdDate, otdDaysLeft,
-  poPromisedDate, receivedPeriods,
+  otdStopped, poPromisedDate, receivedPeriods,
 } from '../../lib/orders'
 import { usePopover } from '../../lib/usePopover'
 import Pager from '../../lib/Pager'
@@ -35,9 +35,9 @@ const NLNG_STEPS: [string, string][] = [
 ]
 const OTD_LABEL: Record<OtdClass, string> = {
   'on-track': 'On track', 'at-risk': 'At risk', overdue: 'Overdue', critical: 'Critical',
-  'del-otd': '✓ On time', 'del-late': 'Late delivery', 'no-date': 'No date',
+  'del-otd': '✓ On time', 'del-late': 'Late delivery', 'no-date': 'No date', cancelled: 'Cancelled',
 }
-const CLS_ORDER: Record<OtdClass, number> = { 'on-track': 1, 'at-risk': 2, overdue: 3, critical: 4, 'del-otd': 5, 'del-late': 6, 'no-date': 7 }
+const CLS_ORDER: Record<OtdClass, number> = { 'on-track': 1, 'at-risk': 2, overdue: 3, critical: 4, 'del-otd': 5, 'del-late': 6, 'no-date': 7, cancelled: 8 }
 const FILTERS: [string, string][] = [['all', 'All'], ['on-track', 'On track'], ['at-risk', 'At risk'], ['critical', 'Critical'], ['overdue', 'Overdue'], ['delivered', 'Delivered']]
 
 const day = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }) : '')
@@ -51,6 +51,7 @@ function DaysLeft({ o }: { o: O }) {
     return diff >= 0 ? <span className="dl ok"><b>✓</b><small>{diff}d early</small></span>
       : <span className="dl warn"><b>Late</b><small>{-diff}d after</small></span>
   }
+  if (otdStopped(o)) return <span className="dl grey"><b>—</b><small>cancelled</small></span>
   const dl = otdDaysLeft(o)
   if (dl === null) return <span className="dl grey"><b>—</b><small>no date</small></span>
   if (dl < 0) return <span className="dl crit"><b>−{-dl}d</b><small>overdue</small></span>
@@ -58,9 +59,13 @@ function DaysLeft({ o }: { o: O }) {
   return <span className={`dl ${dl < 30 ? 'warn' : 'ok'}`}><b>{dl}d</b><small>remaining</small></span>
 }
 
+// Days between Flexitallic's promised dispatch and Chevron's required date.
+const gapDays = (o: O): number | null => (!o.promised_date || !o.required_delivery_date) ? null
+  : Math.round((ms(o.promised_date as string) - ms(o.required_delivery_date)) / 86400000)
+
 function Gap({ o }: { o: O }) {
-  if (!o.promised_date || !o.required_delivery_date) return <span className="null">—</span>
-  const g = Math.round((ms(o.promised_date as string) - ms(o.required_delivery_date)) / 86400000)
+  const g = gapDays(o)
+  if (g === null) return <span className="null">—</span>
   if (g < 0) return <span className="gap early">{-g}d early</span>
   if (g > 0) return <span className="gap late">+{g}d late</span>
   return <span className="gap">same day</span>
@@ -175,7 +180,8 @@ export default function DelaysPage() {
         case '_otd': return CLS_ORDER[r.cls]
         case '_po_promised': return ms(poPromisedDate(r.o))
         case '_days_left': return ms(otdDate(r.o))
-        case '_gap': return ms(r.o.promised_date as string)
+        // No gap sorts last in either direction.
+        case '_gap': { const g = gapDays(r.o); return g === null ? sort.dir * 1e9 : g }
         case 'overall_status': return r.stage
         default: return String(r.o[sort.key] ?? '')
       }
@@ -307,7 +313,7 @@ export default function DelaysPage() {
                       <td>{day(o.promised_date as string) || <span className="null">—</span>}</td>
                       <td><Gap o={o} /></td>
                       <td className="trunc" title={stage}>{stage}</td>
-                      <td className="mono in-stage">{lastTs && !o.delivered_at ? fmtDur(Date.now() - lastTs) : '—'}</td>
+                      <td className="mono in-stage">{lastTs && !o.delivered_at && !otdStopped(o) ? fmtDur(Date.now() - lastTs) : '—'}</td>
                       <td className="c"><span className={`li ${items >= 10 ? 'crit' : items >= 4 ? 'warn' : ''}`}>{items}</span></td>
                       <td><span className={`otd-b ${cls}`}>{OTD_LABEL[cls]}</span></td>
                     </tr>

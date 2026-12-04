@@ -87,6 +87,14 @@ _NEGATED_POSITIVE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# "partial delivery", "waybill for partial delivery" etc., within one sentence.
+_PARTIAL_DELIVERY_RE = re.compile(
+    r"\bpartial(?:ly)?\b[^.!?;\n]{0,30}?(?:deliver|waybill)"
+    r"|(?:deliver\w*|waybill)[^.!?;\n]{0,30}?\bpartial(?:ly)?\b",
+    re.IGNORECASE,
+)
+
+
 def interpret_reply_simple(body_text: str) -> dict | None:
     """
     Try to interpret a warehouse reply using keyword matching alone.
@@ -103,6 +111,10 @@ def interpret_reply_simple(body_text: str) -> dict | None:
     # Returning None here routes the reply to Claude, which is exactly what
     # that guard was written to do for ambiguous wording.
     if _NEGATED_POSITIVE_RE.search(text):
+        return None
+
+    # ── Partial delivery — never "fully delivered" (it says "waybill for" too) ──
+    if _PARTIAL_DELIVERY_RE.search(text):
         return None
 
     # ── Completely delivered ──────────────────────────────────────

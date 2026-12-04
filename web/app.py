@@ -95,6 +95,8 @@ NLNG_ORDER_COLS = ",".join([
     "nlng_order_line_items(item_no,mesc_code,description,quantity,uom,unit_price,net_amount,int_article_no,delivery_date)",
 ])
 
+SO_LINE_COLS = "so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price"
+
 ORDER_COLS = ",".join([
     "id", "buyer_po_number", "po_amount", "po_currency", "notification_received_at",
     "order_submitted_on", "extracted_description", "req_number", "buyer_name",
@@ -717,47 +719,44 @@ def login(request: Request, body: dict = Body(default={})):
 
 # ── Orders ─────────────────────────────────────────────────────────────────────
 
-_PAGE = 1000  # the most rows the database hands back for one request
+_PAGE = 1000  # the database's cap on rows per request
 
 
 def _all_rows(make_query) -> list:
-    """Every row of a query, read a page at a time.
-
-    A plain select stops at 1,000 rows without saying so. make_query builds a
-    fresh query each call (a query can't be reused once .range() is set) and
-    must give a stable order, or rows can repeat or go missing between pages.
-    """
+    """Every row of a query, a page at a time. make_query must return a fresh,
+    stably ordered query on each call."""
     rows: list = []
-    start = 0
     while True:
-        page = make_query().range(start, start + _PAGE - 1).execute().data or []
+        page = make_query().range(len(rows), len(rows) + _PAGE - 1).execute().data or []
         rows.extend(page)
         if len(page) < _PAGE:
             return rows
-        start += _PAGE
+
+
+def _so_line_items(so_numbers: list | None = None) -> list:
+    """SO line items, all or for the given SOs (asked for 150 at a time to keep the URL short)."""
+    def query(batch=None):
+        q = get_client().table("so_line_items").select(f"id,{SO_LINE_COLS}").order("id")
+        return q.in_("so_number", batch) if batch is not None else q
+
+    if so_numbers is None:
+        rows = _all_rows(query)
+    else:
+        rows = [r for i in range(0, len(so_numbers), 150)
+                for r in _all_rows(lambda: query(so_numbers[i:i + 150]))]
+    for r in rows:
+        r.pop("id", None)
+    return rows
 
 
 def _embed_so_line_items(orders: list) -> None:
-    so_numbers = sorted({o["so_number"] for o in orders if o.get("so_number")})
-    so_items_map: dict = {}
-    items: list = []
-    # Asked for in batches so the list of SO numbers never makes the request too long.
-    for i in range(0, len(so_numbers), 150):
-        batch = so_numbers[i:i + 150]
-        items += _all_rows(lambda: (
-            get_client()
-            .table("so_line_items")
-            .select("id,so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price")
-            .in_("so_number", batch)
-            .order("id")
-        ))
-    for li in items:
-        li.pop("id", None)
-        so_items_map.setdefault(li["so_number"], []).append(li)
-    for sn in so_items_map:
-        so_items_map[sn].sort(key=lambda x: int(x.get("line_no") or 0))
+    by_so: dict = {}
+    for li in _so_line_items(sorted({o["so_number"] for o in orders if o.get("so_number")})):
+        by_so.setdefault(li["so_number"], []).append(li)
+    for items in by_so.values():
+        items.sort(key=lambda x: int(x.get("line_no") or 0))
     for o in orders:
-        o["so_line_items"] = so_items_map.get(o.get("so_number"), [])
+        o["so_line_items"] = by_so.get(o.get("so_number"), [])
 
 
 @app.get("/api/orders")
@@ -791,14 +790,7 @@ def get_nlng_orders(user: dict = Depends(verify_jwt)):
 @app.get("/api/so_line_items")
 def get_so_line_items(user: dict = Depends(verify_jwt)):
     try:
-        rows = _all_rows(lambda: (
-            get_client().table("so_line_items")
-            .select("id,so_number,line_no,item_number,despatch_date,qty,uom,unit_price,extended_price")
-            .order("id")
-        ))
-        for r in rows:
-            r.pop("id", None)
-        return _ok(rows)
+        return _ok(_so_line_items())
     except Exception as exc:
         print(f"  [error] get_so_line_items: {exc}")
         raise HTTPException(status_code=500, detail="Server error")
@@ -1830,9 +1822,6 @@ def email_summarize(order_id: str, type: str = "chevron", fresh: int = 0,
         raise HTTPException(status_code=503, detail="No AI key configured (ANTHROPIC_API_KEY or GROQ_API_KEY)")
 
     summary_key = f"{order_id}:{type}"
-    # Rewrite (fresh) skips this copy too. It used to be checked either way, so
-    # pressing Rewrite within 10 minutes of a story being written handed back
-    # the same story - usually just when someone wanted the new email in it.
     cached = None if fresh else _SUMMARY_CACHE.get(summary_key)
     if cached:
         cached_at, cached_text = cached
@@ -2462,9 +2451,7 @@ _EMAIL_OK_RESULTS = {
     # so they don't belong in the report (unlike a bare "no_match", which
     # can also mean a handler genuinely failed to find its match).
     "rescan_checked_no_match", "skipped_irrelevant",
-    # A Chevron cancellation for a PO with no order yet, kept for when it has
-    # one (imap_listener). Usually an old PO that never will - not a problem.
-    "cancellation_parked",
+    "cancellation_parked",  # cancellation waiting for its order (imap_listener)
 }
 # Even a "good" result value counts as suspicious if its own notes admit
 # nothing actually got stamped — the exact shape a subject-matching typo
@@ -4357,20 +4344,13 @@ def get_quotation_xlsx(quote_id: str, user: dict = Depends(verify_jwt)):
         raise HTTPException(status_code=500, detail="XLSX generation failed")
 
 
-# A plain number Excel can add up. A leading zero is NOT one: Chevron PO
-# numbers (0061419934) have to stay text, or Excel drops the zeros - which is
-# what the old CSV export did.
+# Plain numbers only: a leading zero (PO 0061419934) stays text so Excel keeps it.
 _XLSX_NUMBER_RE = re.compile(r"^-?(0|[1-9]\d{0,14})(\.\d+)?$")
 
 
 @app.post("/api/export_table_xlsx")
 def export_table_xlsx(body: dict = Body(default={}), user: dict = Depends(verify_jwt)):
-    """A table the page already has on screen, as a real .xlsx.
-
-    The page sends {filename, headers, rows} built from its own columns, so the
-    file holds exactly what the table shows. Everything arrives as text and is
-    written as text, except plain numbers.
-    """
+    """{filename, headers, rows} from an on-screen table, as an .xlsx."""
     try:
         import openpyxl
         from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -4397,8 +4377,7 @@ def export_table_xlsx(body: dict = Body(default={}), user: dict = Depends(verify
                     cell.value = float(v) if "." in v else int(v)
                 else:
                     cell.value = v
-                    # Text that starts like a formula stays text.
-                    cell.data_type = "s"
+                    cell.data_type = "s"  # so "=..." is never run as a formula
                 widths[col - 1] = max(widths[col - 1], min(len(v), 60))
         for i, w in enumerate(widths, start=1):
             ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w + 2
@@ -5366,10 +5345,7 @@ def update_stock_item(item_id: str, body: dict = Body(default={}),
         if moved:
             update["last_counted_at"] = datetime.now(timezone.utc).isoformat()
 
-        # Saved only if the count is still the one read above. The check above
-        # and this save are two steps, so two people pressing Save in the same
-        # second could both pass it; tying the save to the old figure means the
-        # second one changes nothing and is told why.
+        # Only saves if nobody changed the count since it was read.
         saved = get_client().table("stock_items").update(update) \
             .eq("id", item_id).eq("quantity", before.get("quantity")).execute()
         if not saved.data:
@@ -5411,10 +5387,7 @@ def delete_stock_item(item_id: str, user: dict = Depends(verify_jwt)):
         exists = get_client().table("stock_items").select("id").eq("id", item_id).execute()
         if not exists.data:
             raise HTTPException(status_code=404, detail="Stock item not found")
-        # One step. Its history goes with it through the database's own
-        # "on delete cascade" (migrations/create_stock.sql). Deleting the
-        # history first could leave an item standing with none if the second
-        # delete failed.
+        # History goes too, via "on delete cascade" (migrations/create_stock.sql).
         get_client().table("stock_items").delete().eq("id", item_id).execute()
         return _ok({"ok": True})
     except HTTPException:

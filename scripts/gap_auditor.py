@@ -46,6 +46,7 @@ from db import get_client
 from imapclient import IMAPClient
 from dotenv import load_dotenv
 from config import SPM_SENDER, WAREHOUSE_EMAIL
+from warehouse_reply_parser import _PARTIAL_DELIVERY_RE
 
 load_dotenv()
 
@@ -989,7 +990,7 @@ def audit_delivered(db, imap, since) -> dict:
                 body_text = body_raw.decode(errors="replace").lower() if isinstance(body_raw, bytes) else str(body_raw).lower()
                 if ("completely delivered" in body_text or "completely deliver" in body_text
                         or "fully delivered" in body_text or "waybill for" in body_text
-                        or "waybill item" in body_text):
+                        or "waybill item" in body_text) and not _PARTIAL_DELIVERY_RE.search(body_text):
                     candidate_uids.append(uid)
         hits = _envelope_summary(imap, candidate_uids)
         classification = _classify(hits)
@@ -1186,11 +1187,7 @@ def main():
             print()
 
         if args.stage in ("all", "cancelled"):
-            # Chevron's "PO ... is cancelled" notices (cancellation_listener).
-            # These arrive on Yahoo, not Gmail, so the scan opens its own
-            # connection. Any notice whose order exists but isn't cancelled is
-            # applied now. Notices for POs never in the system are left alone
-            # (imap_listener parks them in case the order turns up later).
+            # Chevron's cancellation notices are on Yahoo, so this scan opens its own connection.
             print("=" * 60)
             print("STAGE: cancelled (is every order Chevron cancelled marked cancelled?)")
             print("=" * 60)

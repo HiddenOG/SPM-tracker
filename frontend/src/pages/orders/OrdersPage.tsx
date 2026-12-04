@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { postBlob, saveBlob } from '../../lib/api'
 import { useOrders } from '../../lib/data'
 import {
   type ChevronOrder, type NlngOrder, CHIP_STAGES, CLOSED_STATUSES, NLNG_CHIP_STAGES,
   nlngClosed, poPromisedDate, todayLocal,
 } from '../../lib/orders'
-import { postBlob, saveBlob } from '../../lib/api'
 import { usePopover } from '../../lib/usePopover'
 import Pager from '../../lib/Pager'
 import { CHEVRON_COLS, NLNG_COLS, type Col, type Order } from './columns'
@@ -96,11 +96,7 @@ function ColumnsMenu<O>({ all, shown, onChange }: { all: Col<O>[]; shown: string
   )
 }
 
-/*
-  A real Excel file, built on the server from the rows here. It was a CSV,
-  which Excel opened with Chevron PO numbers stripped of their leading zeros
-  (0061419934 → 61419934) and ₦ / → turned to junk.
-*/
+/** An .xlsx built on the server, so PO numbers keep their leading zeros. */
 async function xlsxDownload<O>(rows: O[], cols: Col<O>[], name: string) {
   const filename = `${name}-${todayLocal()}`
   const blob = await postBlob('/api/export_table_xlsx', {
@@ -192,8 +188,6 @@ export default function OrdersPage() {
   })
   const toggleOne = (id: string) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
 
-  // Ticked orders a filter has hidden don't count: the button says how many
-  // will really be in the file.
   const picked = rows.filter(o => selected.has(String(o.id)))
   const [exporting, setExporting] = useState(false)
   const [exportErr, setExportErr] = useState('')

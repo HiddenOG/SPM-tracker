@@ -10,11 +10,8 @@ import './dashboard.css'
 /*
   Dashboard: the headline numbers, the year's supply pipeline, the latest
   orders and what happened most recently - Chevron and NLNG together.
-  The counts follow updateDashboard() in web/script.js, with one deliberate
-  difference: a cancelled order was never delivered and was never business,
-  so it is left out of "Delivered" and "Total value" (the old page counted it
-  in both). It still counts as closed in the pipeline, which runs Notified →
-  Closed over every order.
+  Cancelled orders are left out of "Delivered" and "Total value", but still
+  count as closed in the pipeline.
 */
 
 const isCancelled = (o: { overall_status?: string }) => o.overall_status === 'cancelled'
@@ -66,7 +63,6 @@ export default function DashboardPage() {
                 + nlng.reduce((s, o) => s + (isCancelled(o) ? 0 : usd(o.net_value, o.currency)), 0)
     const chDone = chevron.filter(o => chevronClosed(o) && !isCancelled(o)).length
     const nlDone = nlng.filter(o => nlngClosed(o) && !isCancelled(o)).length
-    // Every order the pipeline covers, by the year it reached us.
     const years = [...chevron, ...nlng].map(o => Number((o.notification_received_at || '').slice(0, 4))).filter(Boolean)
     return {
       active: chActive.length + nlActive.length, chActive: chActive.length, nlActive: nlActive.length,

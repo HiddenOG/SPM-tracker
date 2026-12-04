@@ -47,6 +47,7 @@ const NLNG_STEPS: [string, string][] = [
 const OTD_TEXT: Record<string, string> = {
   'on-track': 'On track', 'at-risk': 'At risk', overdue: 'Overdue', critical: 'Critical',
   'del-otd': 'Delivered on time', 'del-late': 'Delivered late', 'no-date': 'No delivery date',
+  cancelled: 'Cancelled — no delivery due',
 }
 
 function Editable({ label, value, placeholder, onSave }: { label: string; value?: string; placeholder: string; onSave: (v: string) => Promise<void> }) {
@@ -494,8 +495,7 @@ function Compose({ client, o, onClose }: { client: Client; o: O; onClose: () => 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [sent, setSent] = useState(false)
-  // Teams that already have it. If one of several fails, Send again only goes
-  // to the rest - it used to resend to everyone, so they got it twice.
+  // Teams that already have it, so a retry doesn't send them a second copy.
   const [delivered, setDelivered] = useState<Set<string>>(new Set())
 
   const submit = async () => {
@@ -506,15 +506,13 @@ function Compose({ client, o, onClose }: { client: Client; o: O; onClose: () => 
       to_role: role, subject: subject.trim(), body: body.trim(), message_type: 'availability_check',
       order_id: o.id, order_client: client, po_pdf_url: o.pdf_url || undefined,
     })))
-    const now = new Set(delivered)
-    const failed: string[] = []
-    results.forEach((r, i) => (r.status === 'fulfilled' ? now.add(pending[i]) : failed.push(pending[i])))
+    const now = new Set([...delivered, ...pending.filter((_, i) => results[i].status === 'fulfilled')])
+    const failed = pending.filter(r => !now.has(r))
     setDelivered(now)
     setBusy(false)
     if (!failed.length) { setSent(true); setTimeout(onClose, 1100); return }
     const reason = (results.find(r => r.status === 'rejected') as PromiseRejectedResult).reason as Error
-    setErr(`Not sent to ${failed.join(', ')}: ${reason.message}` +
-      (now.size ? ` (${[...now].join(', ')} already ${now.size === 1 ? 'has' : 'have'} it). Send again to retry.` : ''))
+    setErr(`Not sent to ${failed.join(', ')}: ${reason.message}. Send again to retry.`)
   }
 
   return (

@@ -240,14 +240,19 @@ export function otdDate(o: ChevronOrder | NlngOrder): string | null {
   return poPromisedDate(o) || o.required_delivery_date || null
 }
 
+// Cancelled, or closed without a delivery: no delivery is owed.
+const STOPPED = new Set(['cancelled', 'closed'])
+export const otdStopped = (o: { overall_status?: string; delivered_at?: string }) =>
+  !o.delivered_at && STOPPED.has(o.overall_status || '')
+
 export function otdDaysLeft(o: ChevronOrder | NlngOrder): number | null {
   const d = otdDate(o)
-  if (!d || o.delivered_at) return null
+  if (!d || o.delivered_at || otdStopped(o)) return null
   const now = new Date(); now.setHours(0, 0, 0, 0)
   return Math.round((dateMidnight(d)!.getTime() - now.getTime()) / 86400000)
 }
 
-export type OtdClass = 'del-otd' | 'del-late' | 'no-date' | 'overdue' | 'critical' | 'at-risk' | 'on-track'
+export type OtdClass = 'del-otd' | 'del-late' | 'no-date' | 'overdue' | 'critical' | 'at-risk' | 'on-track' | 'cancelled'
 
 export function otdClass(o: ChevronOrder | NlngOrder): OtdClass {
   if (o.delivered_at) {
@@ -255,6 +260,7 @@ export function otdClass(o: ChevronOrder | NlngOrder): OtdClass {
     if (!d) return 'del-otd'
     return dateMidnight(o.delivered_at)! <= dateMidnight(d)! ? 'del-otd' : 'del-late'
   }
+  if (otdStopped(o)) return 'cancelled'
   const dl = otdDaysLeft(o)
   if (dl === null) return 'no-date'
   if (dl < 0) return 'overdue'

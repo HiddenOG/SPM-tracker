@@ -1234,11 +1234,8 @@ def reconcile_po(po_number: str) -> int:
             applied += 1
 
         elif kind == "chevron_cancellation":
-            # Chevron cancelled the PO before its order existed (parked by
-            # imap_listener). Applied the same way as one that arrives after,
-            # so the order ends up cancelled whichever came first. The rank
-            # puts "cancelled" above every live status, so a later routing or
-            # reply email can't move it back.
+            # Cancelled before the order existed. "cancelled" outranks every live
+            # status, so later emails can't undo it. Imported here: cancellation_listener imports sync.
             from cancellation_listener import parse_cancellation, record_cancellation
 
             parsed = parse_cancellation(parked.get("subject") or "", parked.get("body_text") or "")
