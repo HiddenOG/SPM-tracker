@@ -268,9 +268,11 @@ def item_question(question: str, name: str, item: str, recent: list | None = Non
 
 
 def outbox_order(rows: list) -> list:
-    """Urgent (🔴) messages first, then oldest first."""
-    return sorted(rows, key=lambda r: (not str(r.get("body") or "").lstrip().startswith("🔴"),
-                                       str(r.get("created_at") or "")))
+    """Urgent ('Priority: High', or the older 🔴) messages first, then oldest first."""
+    def urgent(body: str) -> bool:
+        b = str(body or "").lstrip()
+        return b.startswith("🔴") or bool(re.match(r"[*_\s]*priority\s*[*_]*\s*:\s*[*_]*\s*(high|urgent)\b", b, re.I))
+    return sorted(rows, key=lambda r: (not urgent(r.get("body")), str(r.get("created_at") or "")))
 
 
 def brief_key(day) -> str:

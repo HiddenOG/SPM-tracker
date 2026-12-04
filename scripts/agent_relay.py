@@ -127,10 +127,10 @@ def readable(text: str) -> str:
 
 
 def is_open_list(text: str) -> bool:
-    """A person's list of open items: 'Morning Felix - you still have these
-    open:' from the agent, or the relay's own '📋 Your open items'."""
+    """A person's list of open items: 'Open items - Oghenero - Mon 7 Dec' (the
+    formal style) or the older 'Morning Felix - you still have these open:'."""
     first = (text or "").lstrip().split("\n", 1)[0]
-    return (first.startswith("📋 Your open items")
+    return (bool(re.match(r"[*_\s]*open items\b", first, re.I))
             or bool(re.match(r"(good\s+)?(morning|afternoon|evening)\b", first, re.I)))
 
 
@@ -168,36 +168,31 @@ def route(piece: str, crew: list[dict], fallback: str) -> list[tuple[str, str]]:
     return sends
 
 
-BUNDLE_AT = int(os.environ.get("INBOX_BUNDLE_AT", "3"))
 _KINDS = {"✅": "done", "🔴": "urgent", "🟡": "normal", "⚪": "low", "🧭": "decision"}
+_PRIORITY = {"high": "urgent", "urgent": "urgent", "normal": "normal", "medium": "normal", "low": "low"}
 
 
 def kind(piece: str) -> str:
     """'done', 'urgent', 'normal', 'low', 'decision' or '' - from the item's
-    first line ('🔴 URGENT · #130 ...', '✅ DONE · #122 ...')."""
+    first line: 'Priority: High' (the formal style, from 4 Dec 2026), or the
+    older '🔴 URGENT · ...' / '✅ DONE · ...'."""
     head = (piece or "").strip().splitlines()[0] if (piece or "").strip() else ""
+    m = re.match(r"[*_\s]*priority\s*[*_]*\s*:\s*[*_]*\s*(\w+)", head, re.I)
+    if m:
+        return _PRIORITY.get(m.group(1).lower(), "")
     for mark, k in _KINDS.items():
         if head.startswith(mark) or head.upper().lstrip("*_ ").startswith(k.upper()):
             return k
     return ""
 
 
-def _bundle(items: list[str]) -> str:
-    lines = [readable(i.strip().splitlines()[0]).replace(" · ", " - ", 1) for i in items]
-    return (f"📋 Your open items ({len(items)})\n" + "\n".join(lines)
-            + "\n\nReply to this message if you've handled any of them or need help.")
-
-
 def plan(parts: list[str], crew: list[dict], fallback: str) -> list[tuple[str, str]]:
-    """Every message one report becomes, kept from flooding anyone:
-    - DONE items go to nobody but the copy_all people (Godson) - staff only
-      hear about work still to do;
-    - urgent items always go one by one;
-    - when one person has more than BUNDLE_AT other items in the report,
-      those come as ONE list message (each item's first line) instead."""
+    """Every message one report becomes. Each block goes to its people exactly
+    as the agent wrote it (only the For: line comes off) - never merged,
+    shortened or wrapped. DONE items reach only the copy_all people (Godson),
+    who get one 'sent to the team' summary instead of a copy of every item."""
     copy_all = {p["whatsapp_number"] for p in crew if p.get("copy_all")}
     out: list[tuple[str, str]] = []
-    held: dict[str, list[str]] = {}
     sent_to: dict[str, list[tuple[str, str]]] = {}     # copy_all number -> [(person, title)]
     for p in parts:
         k = kind(p)
@@ -214,28 +209,26 @@ def plan(parts: list[str], crew: list[dict], fallback: str) -> list[tuple[str, s
                 out.append((n, t))
             elif k == "done":
                 continue
-            elif k == "urgent":
-                out.append((n, t))
             else:
-                held.setdefault(n, []).append(t)
-    for n, items in held.items():
-        if len(items) > BUNDLE_AT:
-            out.append((n, _bundle(items)))
-        else:
-            out.extend((n, t) for t in items)
+                out.append((n, t))
     for n, pairs in sent_to.items():
         out.append((n, _summary(pairs)))
     return out
 
 
 def _short(piece: str) -> str:
-    """An item's title for Godson's summary: '🟡 New Chevron PO for flanges',
-    or 'open list (16)' for a 'Morning Felix - you still have 16 things open'."""
-    first = readable((piece or "").strip().splitlines()[0]) if (piece or "").strip() else ""
-    m = re.search(r"still have (\d+)", first, re.I)
-    if m and first.lower().startswith("morning"):
-        return f"open list ({m.group(1)})"
-    first = re.sub(r"^(\S+)\s+(URGENT|NORMAL|LOW)\s*[-·]\s*", r"\1 ", first)
+    """An item's title for Godson's summary: 'High: NLNG - PO 4200096143',
+    or 'open list' for a person's morning list."""
+    lines = [l.strip() for l in (piece or "").strip().splitlines() if l.strip()]
+    if not lines:
+        return ""
+    if is_open_list(lines[0]):
+        m = re.search(r"still have (\d+)", lines[0], re.I)
+        return f"open list ({m.group(1)})" if m else "open list"
+    pr = re.match(r"[*_\s]*priority\s*[*_]*\s*:\s*[*_]*\s*(\w+)", lines[0], re.I)
+    if pr and len(lines) > 1:
+        return f"{pr.group(1).capitalize()}: {readable(lines[1])[:80]}"
+    first = re.sub(r"^(\S+)\s+(URGENT|NORMAL|LOW)\s*[-·]\s*", r"\1 ", readable(lines[0]))
     return first[:80]
 
 
@@ -244,8 +237,8 @@ def _summary(pairs: list[tuple[str, str]]) -> str:
     by: dict[str, list[str]] = {}
     for who, title in pairs:
         by.setdefault(who, []).append(title)
-    lines = [f"• {who}: " + "; ".join(titles) for who, titles in by.items()]
-    return "📋 Sent to the team from this report:\n" + "\n".join(lines)
+    lines = [f"{who}: " + "; ".join(titles) for who, titles in by.items()]
+    return "Sent to the team from this report:\n\n" + "\n\n".join(lines)
 
 
 def in_hours(now: datetime | None = None) -> bool:
@@ -297,7 +290,7 @@ def relay_pending() -> int:
             # The item's code rides in the source ("relay:<gmail id>:130"), not
             # the text, so a reply to the message still finds its item.
             rows = [{"to_chat": n, "body": readable(t),
-                     "source": f"{source}:{code_in(t)}" if code_in(t) and not t.startswith("📋 Your") else source}
+                     "source": f"{source}:{code_in(t)}" if code_in(t) else source}
                     for n, t in plan(parts, crew, to) if (n, readable(t)) not in seen]
         if not rows:
             # Nothing new for anyone: mark the report relayed so it isn't read again.

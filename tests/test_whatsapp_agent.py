@@ -132,3 +132,8 @@ def test_a_new_message_from_staff_carries_their_recent_notifications():
     assert "Jacliz PO POJ0112026GASKET" in q and "never say you can't update records" in q
     assert q.endswith("I have responded to Jacliz")
     assert "(none in the last two days)" in W.item_question("hi", "Rachel", "", [])
+
+
+def test_high_priority_messages_leave_the_queue_first():
+    rows = [{"body": "Priority: Normal\nA", "created_at": "1"}, {"body": "Priority: High\nB", "created_at": "2"}]
+    assert [r["body"][-1] for r in W.outbox_order(rows)] == ["B", "A"]

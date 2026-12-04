@@ -76,21 +76,19 @@ def test_messages_show_no_item_codes_or_reply_options():
             "*Needed now:* reply (see #117)\nReply 1 remind · 2 draft · 3 no reply needed")
     assert R.readable(item) == ("🔴 URGENT · Chevron chasing three late POs\n*Who:* Chevron, PO 0061365256\n"
                                 "*Needed now:* reply")
-    lst = R._bundle(["🟡 NORMAL · #101 SO line 3\nFor: Onome", "⚪ LOW · #105 Cooperheat\nFor: Onome"])
-    assert "#" not in lst and "🟡 NORMAL - SO line 3" in lst
 
 
 def test_godson_gets_one_summary_not_a_copy_of_each_item():
     parts = ["Hi Godson, the morning report.",
-             "🟡 NORMAL - New Chevron PO for flanges\nFor: Felix",
-             "🔴 URGENT - Freight quote needed\nFor: Felix, Tosan",
-             "Morning Felix - you still have 16 things open:\n- a\n- b\nFor: Felix"]
+             "Priority: Normal\nChevron - PO 0061525188 for flanges\nReceived on 3 Dec.\nFor: Felix",
+             "Priority: High\nFreight - quote for SO726305\nUnicorn wrote on 3 Dec.\nFor: Felix, Tosan",
+             "Open items - Felix - Mon 7 Dec\nGood morning Felix, the following items are open:\n1. a\n2. b\nFor: Felix"]
     godson = [t for n, t in R.plan(parts, CREW, "999") if n == "999"]
     assert godson[0] == "Hi Godson, the morning report."                 # his own items still in full
     assert len(godson) == 2 and not any(t.startswith("📋 Copy") for t in godson)
     summary = godson[1]
-    assert "• Felix: 🟡 New Chevron PO for flanges; 🔴 Freight quote needed; open list (16)" in summary
-    assert "• Tosan: 🔴 Freight quote needed" in summary
+    assert "Felix: Normal: Chevron - PO 0061525188 for flanges; High: Freight - quote for SO726305; open list" in summary
+    assert "Tosan: High: Freight - quote for SO726305" in summary
 
 
 def test_open_lists_get_an_empty_line_between_items():
@@ -123,15 +121,25 @@ def test_done_items_reach_only_godson_and_urgent_always_goes_alone():
     assert len([1 for n, _ in sends if n == "999"]) == 2           # Godson still sees both
 
 
-def test_many_items_for_one_person_come_as_one_list():
-    parts = [f"🟡 NORMAL · #{100 + i} item {i}\nFor: Felix\nWhat happened: ..." for i in range(6)]
-    parts.append("🔴 URGENT · #130 late POs\nFor: Felix")
+def test_every_block_goes_out_whole_never_merged_or_cut():
+    parts = [f"Priority: Normal\nItem {i} - PO 00615{i}\nSentence about it.\nFor: Felix" for i in range(6)]
+    parts.append("Open items - Felix - Fri 4 Dec\nGood morning Felix, the following items are open with you:\n"
+                 "1. Chevron - PO 0061365256: date change sent 3 Dec.\n2. Karden - SPM-0061519231-KD: form not yet seen.\n"
+                 "For: Felix")
     felix = [t for n, t in R.plan(parts, CREW, "999") if n == "222"]
-    assert len(felix) == 2                                          # the urgent one + one list
-    lst = next(t for t in felix if t.startswith("📋 Your open items (6)"))
-    assert "🟡 NORMAL - item 0" in lst and "What happened" not in lst
-    few = R.plan(parts[:3], CREW, "999")
-    assert len([1 for n, _ in few if n == "222"]) == 3              # 3 or fewer still go one by one
+    assert len(felix) == 7                                          # one message per block, nothing bundled
+    assert felix[0] == "Priority: Normal\nItem 0 - PO 006150\nSentence about it."
+    lst = felix[-1]
+    assert "1. Chevron - PO 0061365256: date change sent 3 Dec." in lst and "2. Karden" in lst
+    assert "For:" not in lst and "📋" not in lst and "Reply to this" not in lst
+
+
+def test_the_formal_priority_line_is_understood():
+    assert R.kind("Priority: High\nNLNG - PO 4200096143") == "urgent"
+    assert R.kind("*Priority:* Normal\nx") == "normal"
+    assert R.kind("Priority: Low\nx") == "low"
+    sends = R.plan(["Priority: High\nNLNG - PO 4200096143\nJoan wrote.\nFor: Oghenero"], CREW, "999")
+    assert ("111", "Priority: High\nNLNG - PO 4200096143\nJoan wrote.") in sends
 
 
 def test_the_group_brief_is_told_apart():
