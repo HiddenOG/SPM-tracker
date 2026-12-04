@@ -315,7 +315,7 @@ def send_feedback(code: str, text: str, who: str = "Godson", about: str = "") ->
             + (f"Item: #{code}\n" if code else
                "Item: (no code - see 'Answering')\n" if about else
                "Item: not a reply to one message - match it to this person's open items\n")
-            + (f"Answering: {about}\n" if about else "")
+            + (f"Answering this message they received:\n> " + about.replace("\n", "\n> ") + "\n" if about else "")
             + f"From: {who}, on WhatsApp, {datetime.now(WAT):%a %d %b %H:%M} Lagos")
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"], msg["From"], msg["To"] = subject, f"Special Piping Materials <{user}>", FEEDBACK_TO

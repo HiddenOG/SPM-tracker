@@ -137,3 +137,9 @@ def test_a_new_message_from_staff_carries_their_recent_notifications():
 def test_high_priority_messages_leave_the_queue_first():
     rows = [{"body": "Priority: Normal\nA", "created_at": "1"}, {"body": "Priority: High\nB", "created_at": "2"}]
     assert [r["body"][-1] for r in W.outbox_order(rows)] == ["B", "A"]
+
+
+def test_the_title_of_a_formal_notification_skips_the_priority_line():
+    item = "*Priority: High*\n*NLNG - PO 4200096143 (Train 2 shutdown)*\nJoan Udora of NLNG wrote on 4 Dec."
+    assert W.item_title(item) == "*NLNG - PO 4200096143 (Train 2 shutdown)*"
+    assert W.item_title("📋 Copy - sent to Felix\n*Priority: Low*\n*Karden - SPM-0061519231-KD*") == "*Karden - SPM-0061519231-KD*"

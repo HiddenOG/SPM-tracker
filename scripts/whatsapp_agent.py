@@ -236,11 +236,13 @@ def is_item_list(body: str) -> bool:
 
 
 def item_title(item: str) -> str:
-    """The notification's first line, without a '📋 Copy' label."""
-    lines = [l for l in str(item or "").strip().splitlines() if l.strip()]
-    if lines and lines[0].startswith("📋 Copy") and len(lines) > 1:
-        return lines[1].strip()
-    return lines[0].strip() if lines else ""
+    """The notification's title line: skips a '📋 Copy' label and the formal
+    '*Priority: High*' line, so it's '*NLNG - PO 4200096143 (Train 2 shutdown)*'."""
+    lines = [l.strip() for l in str(item or "").strip().splitlines() if l.strip()]
+    while len(lines) > 1 and (lines[0].startswith("📋 Copy")
+                              or re.match(r"[*_\s]*priority\s*[*_]*\s*:", lines[0], re.I)):
+        lines = lines[1:]
+    return lines[0] if lines else ""
 
 
 def item_question(question: str, name: str, item: str, recent: list | None = None) -> str:
@@ -665,7 +667,9 @@ class Agent:
             # Everything staff write goes to the inbox agent - people type "done,
             # I replied to Jacliz" as a new message far more than they swipe-reply.
             try:
-                about = ("their open items list" if is_item_list(item) else item_title(item)) if item else ""
+                # The whole notification they answered, so the agent can match it
+                # by its reference numbers (its rules expect the quoted message).
+                about = item.strip() if item else ""
                 agent_relay.send_feedback(code, question, person["name"], about=about)
                 passed = True
                 print(f"[whatsapp] {person['name']} on {('#' + code) if code else (about[:40] or 'a new message')} -> inbox agent: "
