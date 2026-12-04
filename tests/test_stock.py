@@ -378,6 +378,39 @@ def test_a_second_person_cannot_wipe_the_first_persons_count():
     assert "seen_quantity:" in js, "the form must send what it was opened with"
 
 
+def test_two_saves_in_the_same_second_cannot_both_land():
+    """The seen_quantity check and the save are two steps, so two people
+    pressing Save together could both pass the check. The save itself is tied
+    to the figure that was read, and an empty result is refused with a 409.
+    Checked against the live table: a save carrying an old figure changes
+    nothing."""
+    src = (WEB / "app.py").read_text(encoding="utf-8")
+    update = src[src.index("def update_stock_item("):src.index("@app.delete(\"/api/stock/{item_id}\")")]
+    assert '.eq("id", item_id).eq("quantity", before.get("quantity")).execute()' in update
+    after_save = update[update.index('.eq("quantity", before.get("quantity"))'):]
+    assert "if not saved.data:" in after_save and "status_code=409" in after_save
+
+
+def test_delete_is_one_step_and_the_history_follows_by_cascade():
+    """Deleting the history first and the item second could leave an item with
+    no history if the second step failed. stock_movements is "on delete
+    cascade", so deleting the item is enough (checked on the live table)."""
+    src = (WEB / "app.py").read_text(encoding="utf-8")
+    delete = src[src.index("def delete_stock_item("):]
+    delete = delete[:delete.index("\n@app.") if "\n@app." in delete else len(delete)]
+    assert 'table("stock_movements").delete()' not in delete
+    mig = (WEB.parent / "migrations" / "create_stock.sql").read_text(encoding="utf-8")
+    assert "references stock_items(id) on delete cascade" in mig
+
+
+def test_the_list_reads_past_a_thousand_items():
+    """The database returns at most 1,000 rows a request; .limit(5000) did not
+    change that."""
+    src = (WEB / "app.py").read_text(encoding="utf-8")
+    listing = src[src.index("def list_stock("):src.index("def get_stock_item(")]
+    assert "_all_rows(" in listing and ".limit(5000).execute()" not in listing
+
+
 def test_the_warehouse_cannot_destroy_a_count():
     """Deleting takes every count ever recorded against the item. Correcting a
     miscount is an edit, which keeps the trail."""

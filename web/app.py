@@ -5223,9 +5223,10 @@ def _stock_record(body: dict) -> dict:
 @app.get("/api/stock")
 def list_stock(user: dict = Depends(verify_jwt)):
     try:
-        res = get_client().table("stock_items").select("*") \
-            .order("stock_seq", desc=True).limit(5000).execute()
-        rows = res.data or []
+        # Every page of it: .limit(5000) was asked for, but the database never
+        # hands back more than 1,000 rows at once.
+        rows = _all_rows(lambda: get_client().table("stock_items").select("*")
+                         .order("stock_seq", desc=True).order("id"))
         # The label is written a moment after the insert, so a row whose second
         # write failed has a number but no label. Deriving it here means that
         # row still reads STK-0042 instead of a dash nobody can quote.
@@ -5365,7 +5366,19 @@ def update_stock_item(item_id: str, body: dict = Body(default={}),
         if moved:
             update["last_counted_at"] = datetime.now(timezone.utc).isoformat()
 
-        get_client().table("stock_items").update(update).eq("id", item_id).execute()
+        # Saved only if the count is still the one read above. The check above
+        # and this save are two steps, so two people pressing Save in the same
+        # second could both pass it; tying the save to the old figure means the
+        # second one changes nothing and is told why.
+        saved = get_client().table("stock_items").update(update) \
+            .eq("id", item_id).eq("quantity", before.get("quantity")).execute()
+        if not saved.data:
+            raise HTTPException(
+                status_code=409,
+                detail=("Somebody else saved this item at the same moment, so "
+                        "yours was not saved. Close this and open it again to "
+                        "see theirs, then enter your count again if it differs."),
+            )
         logged = True
         if moved:
             logged = _log_stock_move(item_id, new_qty - old_qty, new_qty,
@@ -5398,7 +5411,10 @@ def delete_stock_item(item_id: str, user: dict = Depends(verify_jwt)):
         exists = get_client().table("stock_items").select("id").eq("id", item_id).execute()
         if not exists.data:
             raise HTTPException(status_code=404, detail="Stock item not found")
-        get_client().table("stock_movements").delete().eq("stock_item_id", item_id).execute()
+        # One step. Its history goes with it through the database's own
+        # "on delete cascade" (migrations/create_stock.sql). Deleting the
+        # history first could leave an item standing with none if the second
+        # delete failed.
         get_client().table("stock_items").delete().eq("id", item_id).execute()
         return _ok({"ok": True})
     except HTTPException:
