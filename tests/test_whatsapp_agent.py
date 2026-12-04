@@ -125,3 +125,10 @@ def test_urgent_messages_leave_the_queue_first():
             {"body": "⚪ LOW #3", "created_at": "0"}]
     assert [r["body"][-2:] for r in W.outbox_order(rows)] == ["#2", "#3", "#1"]
     assert W.not_linked(Exception("failed to get device list: unknown user server ''"))
+
+
+def test_a_new_message_from_staff_carries_their_recent_notifications():
+    q = W.item_question("I have responded to Jacliz", "Precious", "", ["Jacliz PO POJ0112026GASKET - reply with terms"])
+    assert "Jacliz PO POJ0112026GASKET" in q and "never say you can't update records" in q
+    assert q.endswith("I have responded to Jacliz")
+    assert "(none in the last two days)" in W.item_question("hi", "Rachel", "", [])

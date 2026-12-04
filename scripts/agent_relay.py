@@ -318,7 +318,10 @@ def send_feedback(code: str, text: str, who: str = "Godson", about: str = "") ->
     if not (user and pw):
         raise RuntimeError("GMAIL_EMAIL and GMAIL_APP_PASSWORD must be set to send feedback")
     subject = f"{PREFIX} Feedback" + (f" #{code}" if code else "")
-    body = (f"{text}\n\n" + (f"Item: #{code}\n" if code else "Item: (no code - see 'Answering')\n")
+    body = (f"{text}\n\n"
+            + (f"Item: #{code}\n" if code else
+               "Item: (no code - see 'Answering')\n" if about else
+               "Item: not a reply to one message - match it to this person's open items\n")
             + (f"Answering: {about}\n" if about else "")
             + f"From: {who}, on WhatsApp, {datetime.now(WAT):%a %d %b %H:%M} Lagos")
     msg = MIMEText(body, "plain", "utf-8")

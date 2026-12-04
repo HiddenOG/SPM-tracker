@@ -243,11 +243,20 @@ def item_title(item: str) -> str:
     return lines[0].strip() if lines else ""
 
 
-def item_question(question: str, name: str, item: str) -> str:
+def item_question(question: str, name: str, item: str, recent: list | None = None) -> str:
     """A staff member's message, with the notification they're answering
-    (if any), as the model receives it."""
+    (if any) - or else the notifications they got lately - as the model
+    receives it. Every message from staff is passed to the inbox agent."""
     if not item:
-        return whatsapp_question(question, False, name)
+        lately = "\n".join(f"- {t}" for t in (recent or [])) or "- (none in the last two days)"
+        return (f"(Message from {name} in a private WhatsApp chat. Notifications the SPM inbox agent sent them "
+                f"lately:\n{lately}\n"
+                f"You are talking TO {name}: call them 'you', never by name. Their message is passed to the inbox "
+                "agent, which updates its records - so if they report something done or handled, confirm and thank "
+                "them in one or two plain lines, naming the item you think they mean; never say you can't update "
+                "records. If it's a question, look it up and answer briefly. If it's a request for the agent (a "
+                "report, a reminder, a change), say it's passed on. Never use item codes like #130. Never quote "
+                f"prices or amounts from emails here.)\n\n{question}")
     return (f"(Message from {name} in a private WhatsApp chat. They are answering this notification the "
             f"SPM inbox agent sent them:\n---\n{item}\n---\n"
             f"You are talking TO {name}: call them 'you', never by name, and never offer to remind them. "
@@ -635,10 +644,10 @@ class Agent:
         return True
 
     def _staff_chat(self, msg, chat_jid: str, number: str, question: str, person: dict):
-        """A private message from someone who gets notifications. If it answers
-        one (a reply to it, or '#code ...'), their words go to the inbox agent
-        and the AI answers with that item in mind; otherwise it's a normal
-        question, answered the same way."""
+        """A private message from someone who gets notifications. Every one is
+        emailed to the inbox agent (except 'brief'), and the AI answers with
+        the notification it replies to in mind - or, for a new message, the
+        notifications they got lately, so 'done, I replied to Jacliz' lands."""
         import agent_relay
         user = find_user(number) or {"sub": None, "email": "", "role": "staff", "name": person["name"],
                                      "price_formula": {}}
@@ -648,13 +657,16 @@ class Agent:
         if not fresh:
             return
         code, item = self._item_for(msg, question)
+        recent = [] if item else self._recent_items(number)
         passed = None
-        if item:
+        if not wants_brief(question):
+            # Everything staff write goes to the inbox agent - people type "done,
+            # I replied to Jacliz" as a new message far more than they swipe-reply.
             try:
-                about = "their open items list" if is_item_list(item) else item_title(item)
+                about = ("their open items list" if is_item_list(item) else item_title(item)) if item else ""
                 agent_relay.send_feedback(code, question, person["name"], about=about)
                 passed = True
-                print(f"[whatsapp] {person['name']} on {('#' + code) if code else about[:40]} -> inbox agent: "
+                print(f"[whatsapp] {person['name']} on {('#' + code) if code else (about[:40] or 'a new message')} -> inbox agent: "
                       f"{question[:80]}", flush=True)
             except Exception as exc:
                 passed = False
@@ -670,13 +682,32 @@ class Agent:
                 import whatsapp_brief
                 reply = whatsapp_brief.todays_brief()
             else:
-                reply = answer(item_question(question, person["name"], item), history, user)
+                reply = answer(item_question(question, person["name"], item, recent), history, user)
         finally:
             self._typing(msg, False)
         if passed is False:
             reply += "\n\n(I couldn't pass this on just now - please tell Godson.)"
         print(f"[whatsapp]   answered in {time.time() - started:.0f}s", flush=True)
         self._reply(msg, reply, chat_jid, False, user)
+
+    def _recent_items(self, number: str) -> list:
+        """First lines of the notifications this person got in the last two days."""
+        from db import get_client
+        since = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        try:
+            rows = (get_client().table("whatsapp_outbox").select("body").eq("to_chat", number)
+                    .like("source", "relay:%").gte("sent_at", since).order("sent_at", desc=True)
+                    .limit(15).execute().data or [])
+        except Exception:
+            return []
+        out = []
+        for r in rows:
+            body = (r.get("body") or "").strip()
+            if is_item_list(body) or re.match(r"(good\s+)?(morning|afternoon|evening)\b", body, re.I):
+                out.extend(l.strip() for l in body.splitlines()[1:] if l.strip() and not l.startswith("Reply "))
+            elif body:
+                out.append(item_title(body))
+        return out[:40]
 
     def _item_for(self, msg, question: str) -> tuple[str, str]:
         """(code, item text) for the notification this message replies to.
