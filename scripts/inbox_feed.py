@@ -85,12 +85,15 @@ def to_row(msg: dict) -> dict:
     }
 
 
-def _list_ids(query: str) -> list[str]:
-    """Every message id matching a Gmail search, newest first (API hex ids)."""
+def _list_ids(query: str, trash: bool = False) -> list[str]:
+    """Every message id matching a Gmail search, newest first (API hex ids).
+    `trash` also searches Trash, which Gmail leaves out by default."""
     import gmail_api as G
     ids, token = [], None
     while True:
         params = {"q": query, "maxResults": 500}
+        if trash:
+            params["includeSpamTrash"] = "true"
         if token:
             params["pageToken"] = token
         r = G._get("messages", params)
@@ -122,6 +125,10 @@ def pull(since: datetime) -> int:
     from db import get_client
     db = get_client()
     hex_ids = _list_ids(f"after:{int(since.timestamp())}")
+    # The inbox agent moves its own reports to Trash seconds after sending them
+    # (so they don't show in the shared mailbox, from 7 Dec 2026); the relay
+    # still needs them. Only its "[SPM Inbox Agent]" mail is taken from Trash.
+    hex_ids += _list_ids(f'in:trash after:{int(since.timestamp())} subject:"{AGENT_SUBJECT}"', trash=True)
     dec = {G._dec(h): h for h in hex_ids}
     have = _have(db, list(dec))
     missing = [h for d, h in dec.items() if d not in have]
