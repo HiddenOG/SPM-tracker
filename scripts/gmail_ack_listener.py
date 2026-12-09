@@ -65,6 +65,16 @@ for _stream in (sys.stdout, sys.stderr):
 
 load_dotenv()
 
+# supplier_po_parser's re-scan also reads SPM's "PURCHASE ORDER ... FLEXITALLIC"
+# emails and Flexitallic's SO acknowledgements; for NLNG ones it finds nothing
+# to do and leaves a 'rescan_checked_no_match' placeholder. That placeholder
+# must not stop the NLNG readers below - it did, from Sep 2026, and no NLNG
+# order was marked as ordered for three months.
+NLNG_RETRY = ("rescan_checked_no_match",)
+# An SO acknowledgement that came before its NLNG PO email was read finds no
+# order; it is tried again on the re-scan, once the PO email has been read.
+SO_RETRY = ("rescan_checked_no_match", "flexitallic_so_no_order")
+
 _anthropic = None
 def _get_claude():
     global _anthropic
@@ -643,7 +653,11 @@ def process_nlng_spm_po_send(client_db, subject: str, email_date: str,
 
 
 def _spm_po_from_body(body: str) -> str | None:
-    """Extract 'S.P.M.-3071' from Flexitallic email body text."""
+    """Extract 'S.P.M.-3071' from Flexitallic email body text - either
+    'S.P.M.-3071.-NLNG-...' or 'S.P.M-NLNG-3163-...'."""
+    m = re.search(r"S\.P\.M\.?\s*-+\s*NLNG\s*-+\s*(\d{3,6})", body, re.IGNORECASE)
+    if m:
+        return f"S.P.M.-{m.group(1)}"
     m = re.search(r"S\.P\.M\.?\s*[-–.]\s*([\d.]+)", body, re.IGNORECASE)
     if not m:
         return None
@@ -1428,7 +1442,7 @@ def check_inbox_once() -> None:
                             msg_obj = email.message_from_bytes(raw[b"RFC822"])
                             msg_id = msg_obj.get("Message-ID", "") or \
                                      f"{msg_obj.get('From')}-{msg_obj.get('Date')}-flexsend"
-                            if not is_already_processed(msg_id):
+                            if not is_already_processed(msg_id, retry=NLNG_RETRY):
                                 process_nlng_spm_po_send(
                                     client_db,
                                     decode_mime_words(msg_obj.get("Subject", "")),
@@ -1516,7 +1530,7 @@ def check_inbox_once() -> None:
                             msg_obj = email.message_from_bytes(raw[b"RFC822"])
                             msg_id = msg_obj.get("Message-ID", "") or \
                                      f"{msg_obj.get('From')}-{msg_obj.get('Date')}-flexso"
-                            if not is_already_processed(msg_id):
+                            if not is_already_processed(msg_id, retry=SO_RETRY):
                                 process_flexitallic_so(
                                     client_db,
                                     msg_obj,
@@ -1643,7 +1657,7 @@ def rescan_and_catch_up(days_back: int = 7) -> None:
             if not sync.is_nlng_spm_po_subject(subj):
                 continue
             msg_id = msg_obj.get("Message-ID", "") or f"{msg_obj.get('From')}-{msg_obj.get('Date')}-flexsend"
-            if is_already_processed(msg_id):
+            if is_already_processed(msg_id, retry=NLNG_RETRY):
                 continue
             process_nlng_spm_po_send(
                 client_db, subj, sync.parse_email_date(msg_obj), msg_id,
@@ -1684,7 +1698,7 @@ def rescan_and_catch_up(days_back: int = 7) -> None:
             if not sync.is_flex_so_subject(subj):
                 continue
             msg_id = msg_obj.get("Message-ID", "") or f"{msg_obj.get('From')}-{msg_obj.get('Date')}-flexso"
-            if is_already_processed(msg_id):
+            if is_already_processed(msg_id, retry=SO_RETRY):
                 continue
             process_flexitallic_so(
                 client_db, msg_obj, subj, sync.parse_email_date(msg_obj), msg_id,

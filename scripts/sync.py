@@ -395,7 +395,8 @@ def _nlng_spm_ref(subject: str) -> str | None:
         return m.group(1).rstrip(".")
 
     # B/B2: NLNG immediately follows S.P.M., ref comes after NLNG.
-    m = re.search(r"S\.P\.M\.?\s*-\s*NLNG\s*[-/]\s*(\d{3,6})", subject, re.IGNORECASE)
+    # "-+": a doubled dash is a real typo ("S.P.M--NLNG-3163", Dec 2026).
+    m = re.search(r"S\.P\.M\.?\s*-+\s*NLNG\s*[-/]+\s*(\d{3,6})", subject, re.IGNORECASE)
     if m:
         return m.group(1)
 
@@ -452,7 +453,7 @@ def is_flex_so_subject(subject: str) -> tuple[str, str | None] | None:
         return None
     so_number = m.group(1)
     # Format B first: "S.P.M-NLNG-3039"
-    spm_m = re.search(r"S\.P\.M\.?\s*-\s*NLNG\s*-\s*(\d{3,})", subject, re.IGNORECASE)
+    spm_m = re.search(r"S\.P\.M\.?\s*-+\s*NLNG\s*-+\s*(\d{3,})", subject, re.IGNORECASE)
     if spm_m:
         spm_po = f"S.P.M.-{spm_m.group(1)}"
     else:

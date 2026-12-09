@@ -88,14 +88,18 @@ def get_email_body_text(msg) -> str:
     return html_fallback
 
 
-def is_already_processed(message_id: str) -> bool:
-    """Return True if this message_id already has a row in processed_emails."""
+def is_already_processed(message_id: str, retry: tuple = ()) -> bool:
+    """Return True if this message_id already has a row in processed_emails.
+    A row whose result is in `retry` doesn't count: e.g. another reader's
+    'rescan_checked_no_match' placeholder, which only means "nothing for me"."""
     from db import get_client
     result = (
         get_client()
         .table("processed_emails")
-        .select("id")
+        .select("processing_result")
         .eq("message_id", message_id)
         .execute()
     )
-    return len(result.data) > 0
+    if not result.data:
+        return False
+    return result.data[0].get("processing_result") not in retry
