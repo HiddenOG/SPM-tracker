@@ -794,13 +794,13 @@ class Agent:
                   "staff group's id (listed above).", flush=True)
         import agent_relay
         import inbox_runner
-        import order_reminders
+        # Tracker order reminders are switched off (2026-12-10): the web agent
+        # sends order reminders itself after checking Gmail. order_reminders.py
+        # stays as a list of what the tracker thinks is late, for the agent.
         while True:
             jobs = ((self._maybe_brief,) if ALERT_CHAT and TRACKER_BRIEF else ())
             if agent_relay.enabled():
                 jobs += (agent_relay.relay_pending,)     # queue first, so it goes out this pass
-            if order_reminders.enabled():
-                jobs += (order_reminders.queue_daily,)   # weekday mornings, once a day
             jobs += (self._send_outbox,)
             if inbox_runner.enabled():
                 jobs += (inbox_runner.hourly,)

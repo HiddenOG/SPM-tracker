@@ -483,20 +483,28 @@ def parse_so_pdf(pdf_path: str) -> dict:
     # "C 1 CGI11241256M1Y330A 26/05/26 1.0 EA 466.59 466.59"
     # Some have an item type letter (M) before the date:
     # "C 13 ACPACK M 26/05/26 1.0 EA 150.00 150.00"
+    # The quantity column is sometimes missing from the extracted text
+    # ("D 3 CGI015010Y50 11/08/26 EA 1.38 2,760.00" - 2,000 pieces, SO718602);
+    # those lines were skipped whole. The quantity is then worked out from
+    # the line total and unit price. A negative quantity is a discount
+    # ("ACVOLDIS ... -1.0 EA"), not goods, and stays out.
     line_pattern = re.compile(
         r"^[A-Z]\s+(\d+)\s+(\S+)\s+(?:[A-Z]\s+)?(\d{2}/\d{2}/\d{2})\s+"
-        r"([\d.]+)\s+(\w+)\s+([\d,.]+)\s+([\d,.]+)",
+        r"(?:([\d,.]+)\s+)?([A-Za-z]+)\s+([\d,.]+)\s+([\d,.]+)",
         re.MULTILINE
     )
     for m in line_pattern.finditer(full_text):
+        unit = float(m.group(6).replace(",", ""))
+        total = float(m.group(7).replace(",", ""))
+        qty = float(m.group(4).replace(",", "")) if m.group(4) else (round(total / unit, 3) if unit else None)
         result["line_items"].append({
             "line_no": m.group(1),
             "item_number": m.group(2),
             "despatch_date": parse_flexitallic_date(m.group(3)),
-            "qty": float(m.group(4)),
+            "qty": qty,
             "uom": m.group(5),
-            "unit_price": float(m.group(6).replace(",", "")),
-            "extended_price": float(m.group(7).replace(",", "")),
+            "unit_price": unit,
+            "extended_price": total,
         })
 
     return result
