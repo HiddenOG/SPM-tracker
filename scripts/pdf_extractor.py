@@ -180,7 +180,11 @@ def extract_field(text: str, label: str) -> str | None:
 
 def classify_product_line(description: str) -> str:
     desc = description.upper()
-    if any(w in desc for w in ["GASKET", "SPIRAL WOUND", "RTJ", "SPW", "FLEXITALLIC", "SEALING"]):
+    if any(w in desc for w in ["GASKET", "SPIRAL WOUND", "SPW", "FLEXITALLIC", "SEALING"]):
+        return "gasket"
+    # RTJ is also a flange FACE ("FACE:RTJ") - a blind flange or a ball valve
+    # with RTJ ends is not a gasket (0061522853 was called one).
+    if "RTJ" in desc and not any(w in desc for w in ["FLANGE", "VALVE"]):
         return "gasket"
     if any(w in desc for w in ["VALVE", "GATE", "GLOBE", "CHECK", "BALL", "ACTUATOR"]):
         return "valve"
@@ -1153,9 +1157,13 @@ def save_extraction_result(order_id: str, extraction: dict) -> None:
         }).eq("id", order_id).execute()
         return
 
+    # The word rules decide when they can; the AI's answer only fills in when
+    # they can't. The AI read ten spiral-wound gasket orders as "other", which
+    # hid them from the gasket order reminders.
+    ruled = classify_product_line(extraction.get("description_summary") or "")
     update = {
         "extracted_description": extraction.get("description_summary"),
-        "product_line": extraction.get("product_line"),
+        "product_line": ruled if ruled != "other" else extraction.get("product_line"),
         "required_delivery_date": extraction.get("required_delivery_date"),
         "extraction_confidence": extraction.get("confidence", "low"),
         "extraction_raw": extraction,

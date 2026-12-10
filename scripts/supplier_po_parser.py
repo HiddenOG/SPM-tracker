@@ -202,6 +202,55 @@ def is_purchase_order_subject(subject: str) -> bool:
     return bool(_PURCHASE_ORDER_RE.search(subject or ""))
 
 
+# Orders to suppliers other than Flexitallic (Glamal, Karden, Oilfield
+# Products, ...) don't use the PURCHASE ORDER subject. SPM writes
+# "Order SPM-<Chevron PO>-<supplier code>": "Order SPM-0061522853-LFF",
+# sometimes at the end of a forwarded quote thread ("Fwd: QUOTATION REQUEST -
+# 0061514659 ... / Order SPM-0061514659-OFL").
+_OTHER_SUPPLIER_ORDER_RE = re.compile(r"\bOrder\s+SPM\s*-?\s*(006\d{7})\s*-\s*([A-Z]{2,6})\b", re.IGNORECASE)
+_INTERNAL_ADDRESSES = ("specialpiping", "spmwarehouse")
+
+
+def other_supplier_order(subject: str, to_header: str) -> tuple[str, str] | None:
+    """(Chevron PO, supplier code) when SPM's email is an order to a supplier
+    outside the company; None for anything else, including SPM forwarding
+    its own order internally (to accounts or the warehouse)."""
+    m = _OTHER_SUPPLIER_ORDER_RE.search(subject or "")
+    if not m:
+        return None
+    addrs = re.findall(r"[\w.+-]+@[\w.-]+", (to_header or "").lower())
+    if not any(not any(i in a for i in _INTERNAL_ADDRESSES) for a in addrs):
+        return None
+    return m.group(1), m.group(2).upper()
+
+
+def process_other_supplier_po(client_db, msg, message_id: str, sender: str,
+                              subject: str, email_date: str) -> None:
+    """Stamp spm_po_sent_at on the Chevron order. The FIRST order email wins:
+    later ones in the thread are chasers, not new orders."""
+    to_header = decode_mime_words(msg.get("To", ""))
+    po, code = other_supplier_order(subject, to_header)
+    ref = f"SPM-{po}-{code}"
+    rows = (client_db.table("orders").select("id, spm_po_sent_at, overall_status")
+            .eq("buyer_po_number", po).execute().data or [])
+    stamped = 0
+    for r in rows:
+        if r.get("overall_status") == "cancelled":
+            continue
+        if r.get("spm_po_sent_at") and str(r["spm_po_sent_at"]) <= email_date:
+            continue
+        client_db.table("orders").update({"spm_po_number": ref, "spm_po_sent_at": email_date}) \
+            .eq("id", r["id"]).execute()
+        sync.advance_status(client_db, r["id"], "po_sent")
+        stamped += 1
+        print(f"📤 Chevron {po} — order {ref} sent to supplier {code} ({email_date[:10]})")
+    client_db.table("processed_emails").upsert({
+        "message_id": message_id, "sender": sender, "subject": subject,
+        "processing_result": "other_supplier_po_sent",
+        "raw_notes": f"{ref}: {stamped} order(s) stamped" + ("" if rows else " - Chevron PO not in tracker"),
+    }, on_conflict="message_id").execute()
+
+
 def extract_chevron_pos(text: str) -> list[str]:
     """
     Extract all Chevron PO numbers (006 + 7 digits) from an SPM PO subject.
@@ -244,7 +293,7 @@ def extract_buyer_pos(text: str) -> set:
     against one of them was stamped onto all three.
     """
     flat = normalize_spm_string(text)
-    return set(re.findall(r"(?<!\d)(?:006\d{7}|4200\d{6}|4501\d{6})(?!\d)", flat))
+    return set(re.findall(r"(?<!\d)(?:006\d{7}|4200\d{6}|6700\d{6}|4501\d{6})(?!\d)", flat))
 
 
 def spm_po_party(text: str) -> str | None:
@@ -373,7 +422,7 @@ _OWN_RESULTS = {
     "so_sent_to_warehouse", "flex_dispatch_ready",
     "dispatch_instructions_sent", "ready_for_dispatch",
     "dispatched", "freight_forwarder_received",  # legacy compat
-    "skipped_irrelevant",
+    "skipped_irrelevant", "other_supplier_po_sent",
     "rescan_checked_no_match",  # written by rescan_and_catch_up() for mail
                                 # a handler silently ignored as irrelevant
 }
@@ -1503,6 +1552,11 @@ def process_message(client_db, msg_data: dict) -> None:
             process_outgoing_po(client_db, msg, message_id, sender, subject, email_date)
             return
 
+    # OUTGOING: an order to a supplier other than Flexitallic ("Order SPM-0061522853-LFF")
+    if SPM_SENDER in sender and other_supplier_order(subject, decode_mime_words(msg.get("To", ""))):
+        process_other_supplier_po(client_db, msg, message_id, sender, subject, email_date)
+        return
+
     # INCOMING: SO acknowledgment from Flexitallic (subject has "Sales Acknowledgement")
     is_flexitallic = any(fs in sender for fs in FLEXITALLIC_SENDERS)
     # Only the salesorder@ address sends real acks. Penny replies in the same thread
@@ -2195,9 +2249,11 @@ def _supplier_search_term_sets() -> tuple:
     wh_so_terms = ["FROM", "specialpiping@gmail.com", "SUBJECT", "Acknowledgement"]
     # Shipping company (Unicorn) "Noted" reply — dispatched confirmation
     freight_fwd_terms = ["FROM", "unicornsl"]
+    # Orders to other suppliers: "Order SPM-0061522853-LFF"
+    other_po_terms = ["FROM", "specialpiping@gmail.com", "SUBJECT", "Order SPM"]
     return (po_terms, so_terms, flex_spm_terms, flex_dispatch_bulk_terms,
             flex_so_subject_terms, dispatch_reply_terms, wh_so_terms,
-            freight_fwd_terms)
+            freight_fwd_terms, other_po_terms)
 
 
 _last_rescan_ts = None
@@ -2275,7 +2331,7 @@ def check_inbox_once() -> None:
         #   - Incoming acks: FROM flexitallic.eu + subject "Acknowledgement"
         (po_terms, so_terms, flex_spm_terms, flex_dispatch_bulk_terms,
          flex_so_subject_terms, dispatch_reply_terms, wh_so_terms,
-         freight_fwd_terms) = _supplier_search_term_sets()
+         freight_fwd_terms, other_po_terms) = _supplier_search_term_sets()
 
         cursor = sync.get_cursor(account, folder)
         last_uid = cursor["last_uid"]
@@ -2296,9 +2352,10 @@ def check_inbox_once() -> None:
         dispatch_ids     = imap.search(dispatch_reply_terms    + ["SINCE", since])
         wh_so_ids        = imap.search(wh_so_terms             + ["SINCE", since])
         freight_fwd_ids  = imap.search(freight_fwd_terms       + ["SINCE", since])
+        other_po_ids     = imap.search(other_po_terms          + ["SINCE", since])
 
         # PO + SO acks: cursor-gated — these were processed in previous runs.
-        cursor_gated = [uid for uid in sorted(set(po_ids) | set(so_ids)) if uid > last_uid]
+        cursor_gated = [uid for uid in sorted(set(po_ids) | set(so_ids) | set(other_po_ids)) if uid > last_uid]
 
         # New-workflow searches (flex dispatch-ready, dispatch instructions,
         # SO→warehouse forward, freight forwarder Noted): cursor-gated now that

@@ -134,6 +134,17 @@ def fully_in_stock(order: dict) -> bool:
     return isinstance(j, dict) and j.get("overall_availability") == "fully_in_stock"
 
 
+# Steps only a Flexitallic order has: its SO acknowledgement, forwarding that
+# SO, and its promised date. An order to another supplier ("SPM-0061514659-OFL",
+# supplier_po_parser.process_other_supplier_po) never gets these.
+_FLEX_ONLY = {"no_so", "so_not_forwarded", "production_late"}
+
+
+def _flexitallic(order: dict) -> bool:
+    ref = str(order.get("spm_po_number") or "")
+    return not ref or ref.upper().startswith("S.P.M")
+
+
 def _past(order: dict, stamp: str) -> bool:
     """The step ending at `stamp` is done: it, or any later step, is stamped."""
     return any(_ts(order.get(s)) for s in _ORDER[_ORDER.index(stamp):])
@@ -155,6 +166,8 @@ def late_steps(order: dict, client: str, now: datetime) -> list[Late]:
         if key == "not_ordered" and fully_in_stock(order):
             continue
         if ordering and client == "Chevron" and order.get("product_line") != "gasket" and not NON_GASKET:
+            continue
+        if key in _FLEX_ONLY and not _flexitallic(order):
             continue
         if key == "production_late":
             if not _ts(order.get("so_received_at")):

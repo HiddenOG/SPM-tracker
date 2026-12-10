@@ -22,6 +22,34 @@ def test_nlng_po_subjects_from_real_mail():
         assert sync.is_nlng_spm_po_subject(subject) == want, subject
 
 
+def test_nlng_call_off_orders_6700():
+    assert sync.is_nlng_po_subject("Fwd: PO No. 6700016545") == "6700016545"
+    assert sync.is_nlng_spm_po_subject("PURCHASE ORDER-S.P.M-NLNG-3166-6700016545-FLEXITALLIC") == \
+        [("S.P.M.-3166", "6700016545")]
+    assert sync.is_nlng_po_subject("Fwd: PO No. 0061514659") is None      # Chevron stays out
+
+
+def test_other_supplier_orders():
+    import supplier_po_parser as S
+    to = "Ian Ross <Ian.Ross@glamal.co.uk>"
+    assert S.other_supplier_order("Order SPM-0061522853-LFF", to) == ("0061522853", "LFF")
+    assert S.other_supplier_order("Re: REQ0611530- Purchase Order SPM-0061371274-KTC", to) == ("0061371274", "KTC")
+    assert S.other_supplier_order(
+        "Fwd: QUOTATION REQUEST - 0061514659: (END USER - CHEVRON)/ Order SPM-0061514659-OFL",
+        "sales <sales@oilfieldproductsltd.com>") == ("0061514659", "OFL")
+    # SPM forwarding its own order to accounts is not an order to a supplier
+    assert S.other_supplier_order("Fwd: Order SPM-0061522853-LFF", "simeon moju <specialpipingacc@gmail.com>") is None
+    assert S.other_supplier_order("PURCHASE ORDER (S.P.M. - C.N.L. - 3169 - 0061519797 - FLEXITALLIC)", to) is None
+
+
+def test_rtj_flange_is_not_a_gasket():
+    from pdf_extractor import classify_product_line
+    assert classify_product_line("FLANGE:BLIND FACE:RTJ 2500LB ... BALL VALVE CL2500 RTJ") == "valve"
+    assert classify_product_line("BLIND FLANGE 4IN RTJ") == "piping"
+    assert classify_product_line("RING JOINT RTJ R39 OVAL") == "gasket"
+    assert classify_product_line("GASKET,RINGJOINT:4INPIPE,1500LB,APIR39") == "gasket"
+
+
 def test_flex_so_subject_with_double_dash():
     so, spm = sync.is_flex_so_subject(
         "Flexitallic Sales Acknowledgement for SO727339. Your PO number - S.P.M--NLNG-3163-4200.")

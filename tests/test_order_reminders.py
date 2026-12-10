@@ -44,6 +44,13 @@ def test_non_gasket_chevron_ordering_is_not_chased():
     assert steps({"product_line": "valve", "flex_dispatch_ready_at": ago(30)}) == [("no_instructions", 1)]
 
 
+def test_other_supplier_orders_skip_flexitallic_steps():
+    o = gasket(sent_to_warehouse_at=ago(400), spm_po_sent_at=ago(300), spm_po_number="SPM-0061514659-OFL")
+    assert steps(o) == []
+    o["spm_po_number"] = "S.P.M.-C.N.L.-3155"
+    assert steps(o) == [("no_so", 12)]
+
+
 def test_days_count_up():
     assert steps(gasket(sent_to_warehouse_at=ago(24 * 4 + 1))) == [("not_ordered", 4)]
 

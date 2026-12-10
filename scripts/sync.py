@@ -80,7 +80,12 @@ BARE_PO_SUBJECT_RE = re.compile(
 # NLNG SAP generates 9-digit PO numbers starting with 4200 (e.g. 4200083212).
 # Warehouse routing emails from SPM have the subject "PO No. 4200083212"
 # (the original NLNG subject forwarded verbatim).
-NLNG_PO_RE = re.compile(r"\b(4200\d{5,6})\b")
+# From Nov 2026 NLNG also sends "Call off Orders" against a contract, numbered
+# 6700XXXXXX (6700016545) - same PDF layout, same pipeline.
+NLNG_PREFIX = r"(?:4200|6700)"
+NLNG_PO_RE = re.compile(rf"\b({NLNG_PREFIX}\d{{5,6}})\b")
+# A whole 10-digit NLNG PO number, not part of a longer number.
+NLNG_PO_10 = rf"(?<!\d){NLNG_PREFIX}\d{{6}}(?!\d)"
 
 # Matches the bare number and the wordings SPM actually uses when it forwards
 # an NLNG PO to the warehouse:
@@ -99,7 +104,7 @@ NLNG_PO_SUBJECT_RE = re.compile(
     r"(?:new\s+)?"                        # optional "NEW"
     r"(?:nlng\s+)?"                       # optional "NLNG"
     r"(?:p\.?o\.?\s*(?:no\.?)?\s*)?"      # optional "PO" / "PO No."
-    r"(4200\d{5,6})"
+    rf"({NLNG_PREFIX}\d{{5,6}})"
     r"[\s'\".,;:!-]*$",                   # trailing punctuation only
     re.IGNORECASE,
 )
@@ -311,7 +316,7 @@ def nlng_pos_from_attachment(msg) -> list[str]:
         if not any(marker in name_upper for marker in _PO_DOC_MARKERS):
             continue
         # Scan filename
-        found.extend(re.findall(r"(?<!\d)4200\d{6}(?!\d)", name))
+        found.extend(re.findall(NLNG_PO_10, name))
         # Scan PDF text content
         if _pdfplumber is not None:
             pdf_bytes = part.get_payload(decode=True)
@@ -320,7 +325,7 @@ def nlng_pos_from_attachment(msg) -> list[str]:
                     with _pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
                         for page in pdf.pages:
                             text = page.extract_text() or ""
-                            found.extend(re.findall(r"(?<!\d)4200\d{6}(?!\d)", text))
+                            found.extend(re.findall(NLNG_PO_10, text))
                 except Exception:
                     pass
     return list(dict.fromkeys(found))
@@ -429,7 +434,7 @@ def is_nlng_spm_po_subject(subject: str) -> list[tuple[str, str]]:
         return []
 
     # 10-digit NLNG SAP PO numbers: 4200 + exactly 6 digits, no adjacent digits.
-    nlng_pos = list(dict.fromkeys(re.findall(r"(?<!\d)4200\d{6}(?!\d)", subject)))
+    nlng_pos = list(dict.fromkeys(re.findall(NLNG_PO_10, subject)))
     if not nlng_pos:
         return []
 
@@ -494,6 +499,25 @@ def find_nlng_order_by_spm_po(spm_po_number: str) -> dict | None:
     """
     rows = find_all_nlng_orders_by_spm_po(spm_po_number)
     return rows[0] if rows else None
+
+
+_NLNG_PACKED_OR_LATER = ("flex_dispatch_ready_at", "dispatch_instructions_sent_at",
+                         "ready_for_dispatch_at", "dispatched_at", "delivered_at")
+
+
+def nlng_is_replacement(order_id: str, spm_po_number: str) -> bool:
+    """A second SPM PO for an NLNG order whose first one is already packed or
+    further along is a replacement - e.g. SPM PO 3158 re-ordering a piece of
+    4200093075 damaged in transit (Nov 2026). It must not overwrite the
+    original order's SPM PO and SO, or the order's trail is lost."""
+    rows = (get_client().table("nlng_orders")
+            .select("spm_po_number, " + ", ".join(_NLNG_PACKED_OR_LATER))
+            .eq("id", order_id).execute().data or [])
+    if not rows:
+        return False
+    row = rows[0]
+    current = row.get("spm_po_number") or ""
+    return bool(current) and current != spm_po_number and any(row.get(c) for c in _NLNG_PACKED_OR_LATER)
 
 
 def stamp_nlng_spm_po(order_id: str, spm_po_number: str, email_date: str) -> None:

@@ -222,7 +222,7 @@ def process_nlng_po_email(client_db, msg: email.message.Message,
     parse_error = fields.get("_parse_error")
 
     if not fields.get("po_number"):
-        m = re.search(r"\b(4200\d{5,6})\b", subject)
+        m = sync.NLNG_PO_RE.search(subject)
         if m:
             fields["po_number"] = m.group(1)
 
@@ -615,19 +615,27 @@ def process_nlng_spm_po_send(client_db, subject: str, email_date: str,
     all_nlng_pos = list(dict.fromkeys(subject_nlng_pos + attachment_nlng_pos))
     stamped_ids = []
     missing = []
+    replacements = []
     for nlng_po in all_nlng_pos:
         order = sync.find_nlng_order_by_po(nlng_po)
         if not order:
             print(f"  ⚠️  SPM PO {effective_spm_po} sent to Flexitallic but NLNG order {nlng_po} not yet in DB")
             missing.append(f"{effective_spm_po}/{nlng_po}")
             continue
+        if sync.nlng_is_replacement(order["id"], effective_spm_po):
+            print(f"  🔁 NLNG {nlng_po} — SPM PO {effective_spm_po} is a replacement order; original kept")
+            replacements.append(f"{effective_spm_po}/{nlng_po}")
+            continue
         sync.stamp_nlng_spm_po(order["id"], effective_spm_po, email_date)
         stamped_ids.append(order["id"])
         print(f"  📋 NLNG {nlng_po} — SPM PO {effective_spm_po} sent to Flexitallic ({email_date[:10]})")
-    result = "nlng_spm_po_stamped" if stamped_ids else "nlng_spm_po_no_order"
+    result = ("nlng_spm_po_stamped" if stamped_ids
+              else "nlng_spm_po_replacement" if replacements else "nlng_spm_po_no_order")
     notes = []
     if stamped_ids:
         notes.append(f"stamped {len(stamped_ids)} order(s)")
+    if replacements:
+        notes.append(f"replacement order, original kept: {', '.join(replacements)}")
     if missing:
         notes.append(f"missing: {', '.join(missing)}")
     client_db.table("processed_emails").upsert({
@@ -686,10 +694,11 @@ def process_flexitallic_so(client_db, msg: email.message.Message,
 
     # Last resort: NLNG PO number in body
     if not orders and body_text:
-        nlng_m = re.search(r"\b(4200\d{5,6})\b", body_text)
+        nlng_m = sync.NLNG_PO_RE.search(body_text)
         if nlng_m:
             single = sync.find_nlng_order_by_po(nlng_m.group(1))
-            if single:
+            # Not onto an order this SO's SPM PO only replaced part of.
+            if single and not (spm_po and sync.nlng_is_replacement(single["id"], spm_po)):
                 orders = [single]
 
     if not orders:

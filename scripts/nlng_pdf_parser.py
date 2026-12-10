@@ -124,10 +124,11 @@ def _parse_header(page1: str, full_text: str, out: dict) -> None:
 
     # PO Number — appears as "4200083212" prominently at top, and in footer
     # as "PO No. : 4200083212"
-    m = re.search(r"PO\s*No\s*\.?\s*:?\s*(42\d{7,8})", page1, re.IGNORECASE)
+    # Call-off orders against a contract are numbered 67... (6700016545).
+    m = re.search(r"PO\s*No\s*\.?\s*:?\s*(42\d{7,8}|6700\d{6})", page1, re.IGNORECASE)
     if not m:
         # fall back: any 9-10 digit number starting with 42 near top of page
-        m = re.search(r"\b(42\d{7,8})\b", page1)
+        m = re.search(r"\b(42\d{7,8}|6700\d{6})\b", page1)
     if m:
         out["po_number"] = m.group(1).strip()
 
