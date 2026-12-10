@@ -17,6 +17,14 @@ arrives. No AI, no cost: plain reads of the orders.
     not collected            collection confirmed 24h ago, not shipped
     not arrived              shipped 5 weeks ago, not arrived
 
+Due dates (agreed 10 Dec 2026), listed first:
+    client's due date        heads-up 14, 7 and 3 days before; every day once
+                             reached, until delivered
+    Flexitallic's date       heads-up 7 and 2 days before while not packed;
+                             every day once passed ("production late" above)
+    Flexitallic after client Flexitallic's SO dispatches after the client's due
+                             date - shown once, the morning after the SO arrives
+
 Who gets them: Godson and Felix get every one (WA_ORDERS_ALL); Onome also
 gets the Chevron ones (WA_ORDERS_CHEVRON). Nobody else. The web inbox agent
 covers every other client's POs from email.
@@ -104,8 +112,9 @@ class Late:
     client: str        # Chevron | NLNG
     po: str
     since: datetime    # when it became late
-    days: int          # whole days late (1 on the first day)
+    days: int          # whole days late (1 on the first day); days left for heads-ups
     what: str = ""     # gasket / valve / ... (Chevron)
+    note: str = ""     # the line's own words, for the due-date items
 
 
 def _ts(v):
@@ -182,13 +191,99 @@ def late_steps(order: dict, client: str, now: datetime) -> list[Late]:
     return out
 
 
+# -- due dates (agreed 10 Dec 2026) -------------------------------------------
+# The client's due date (required_delivery_date on the client's PO) and
+# Flexitallic's promised dispatch date (promised_date, from its SO).
+CLIENT_HEADS_UP = (14, 7, 3)       # days before the client's due date
+FLEX_HEADS_UP = (7, 2)             # days before Flexitallic's dispatch date
+DATE_SECTIONS = [
+    ("due_passed", "Client's due date reached - not delivered"),
+    ("flex_after_client", "Flexitallic will dispatch after the client's due date"),
+    ("due_soon", "Client's due date coming up"),
+    ("flex_soon", "Flexitallic dispatch date coming up - not packed yet"),
+]
+_STAGE = [("delivery_requested_at", "at the warehouse"), ("dispatched_at", "shipped"),
+          ("ready_for_dispatch_at", "collection arranged"),
+          ("dispatch_instructions_sent_at", "packed, dispatch instructions sent"),
+          ("flex_dispatch_ready_at", "packed at the supplier"), ("so_received_at", "SO received, in production"),
+          ("spm_po_sent_at", "ordered, no SO yet")]
+
+
+def _date(v) -> date | None:
+    try:
+        return date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _d(d: date) -> str:
+    return f"{d.day} {d:%b}"
+
+
+def stage(order: dict) -> str:
+    """Where the order is, in a few words."""
+    for col, words in _STAGE:
+        if _ts(order.get(col)):
+            if col == "spm_po_sent_at" and not _flexitallic(order):
+                # "SPM-0061492610-DANLOC": no Flexitallic SO will ever come
+                return f"ordered from {str(order['spm_po_number']).rsplit('-', 1)[-1]}"
+            return words
+    return "not ordered yet"
+
+
+def date_items(order: dict, client: str, now: datetime) -> list[Late]:
+    """The due-date items for one order: client's date near or passed,
+    Flexitallic's date near, and Flexitallic dispatching after the client's date."""
+    if (order.get("overall_status") or "") in CLOSED or _ts(order.get("cancelled_at")) \
+            or _ts(order.get("delivered_at")):
+        return []
+    po = str(order.get("buyer_po_number") or order.get("po_number") or "?")
+    what = order.get("product_line") or ""
+    today = now.astimezone(WAT).date()
+    heads = dict(DATE_SECTIONS)
+    out = []
+    req = _date(order.get("required_delivery_date"))
+    if req:
+        left = (req - today).days
+        if left <= 0:
+            day_start = datetime(req.year, req.month, req.day, tzinfo=WAT)
+            note = "due today" if left == 0 else f"due {_d(req)}, {_days(-left)} late"
+            out.append(Late("due_passed", heads["due_passed"], client, po, day_start, -left, what,
+                            f"{note} - {stage(order)}"))
+        elif left in CLIENT_HEADS_UP:
+            out.append(Late("due_soon", heads["due_soon"], client, po, now, left, what,
+                            f"due {_d(req)} ({_days(left)}) - {stage(order)}"))
+    prom = _date(order.get("promised_date"))
+    so_in = _ts(order.get("so_received_at"))
+    if prom and so_in and _flexitallic(order) and not _past(order, "flex_dispatch_ready_at"):
+        so = order.get("so_number") or "SO"
+        left = (prom - today).days
+        if left in FLEX_HEADS_UP:
+            out.append(Late("flex_soon", heads["flex_soon"], client, po, now, left, what,
+                            f"{so} - dispatch {_d(prom)} ({_days(left)})"))
+        if req and prom > req:
+            out.append(Late("flex_after_client", heads["flex_after_client"], client, po, so_in, 0, what,
+                            f"{so} - client needs it {_d(req)}, Flexitallic dispatch {_d(prom)}"))
+    return out
+
+
+def last_run(now: datetime) -> datetime:
+    """When the previous weekday's message went out: the 'Flexitallic after the
+    client's date' warning is shown once, for SOs that arrived since then."""
+    d = now.astimezone(WAT).date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return datetime(d.year, d.month, d.day, SEND_HOUR, tzinfo=WAT)
+
+
 def find_late(chevron: list, nlng: list, now: datetime, since: datetime | None) -> list[Late]:
-    """Late steps across all orders. With `since`, only those that became late
-    after it (new); with since=None, everything."""
+    """Late steps and due-date items across all orders. With `since`, only
+    those that became due after it (new); with since=None, everything."""
     out = []
     for client, rows in (("Chevron", chevron), ("NLNG", nlng)):
         for o in rows:
-            out += [x for x in late_steps(o, client, now) if since is None or x.since >= since]
+            items = late_steps(o, client, now) + date_items(o, client, now)
+            out += [x for x in items if since is None or x.since >= since]
     return out
 
 
@@ -204,13 +299,16 @@ def _days(n: int) -> str:
 
 def _line(x: Late) -> str:
     what = f" ({x.what})" if x.what and x.client == "Chevron" else ""
-    return f"{x.client} PO {x.po}{what} - late {_days(x.days)}"
+    return f"{x.client} PO {x.po}{what} - {x.note or 'late ' + _days(x.days)}"
 
 
 def _by_step(late: list[Late]) -> list[str]:
+    """Sections in order of importance: due dates first, then the steps."""
     parts = []
-    for key, heading, *_ in STEPS:
-        group = sorted((x for x in late if x.step == key), key=lambda x: -x.days)
+    for key, heading in DATE_SECTIONS + [(s[0], s[1]) for s in STEPS]:
+        group = [x for x in late if x.step == key]
+        # most urgent first: the most days late, or the fewest days left
+        group.sort(key=lambda x: x.days if key in ("due_soon", "flex_soon") else -x.days)
         if group:
             parts.append(f"*{heading}*\n\n" + "\n\n".join(_line(x) for x in group))
     return parts
@@ -219,8 +317,8 @@ def _by_step(late: list[Late]) -> list[str]:
 def compose(name: str, late: list[Late], today: date) -> str:
     """One person's morning message."""
     first = name.split()[0]
-    return "\n\n".join([f"*Overdue order steps - {today:%a} {today.day} {today:%b}*",
-                        f"Good morning {first}. These order steps are overdue in the tracker:",
+    return "\n\n".join([f"*Order reminders - {today:%a} {today.day} {today:%b}*",
+                        f"Good morning {first}. From the tracker today:",
                         *_by_step(late),
                         "Each one drops off by itself once the email for that step is in the tracker."])
 
@@ -266,6 +364,8 @@ def enabled() -> bool:
 def due_today(now: datetime | None = None) -> dict[str, str]:
     now = now or datetime.now(timezone.utc)
     late = find_late(_all("orders"), _all("nlng_orders"), now, go_live())
+    # The "Flexitallic after the client's date" warning is shown once.
+    late = [x for x in late if x.step != "flex_after_client" or x.since >= last_run(now)]
     return messages(late, now.astimezone(WAT).date())
 
 
