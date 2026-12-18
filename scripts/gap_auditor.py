@@ -46,7 +46,7 @@ from db import get_client
 from imapclient import IMAPClient
 from dotenv import load_dotenv
 from config import SPM_SENDER, WAREHOUSE_EMAIL
-from warehouse_reply_parser import _PARTIAL_DELIVERY_RE
+from warehouse_reply_parser import _PARTIAL_DELIVERY_RE, is_delivery_request_subject
 
 load_dotenv()
 
@@ -143,11 +143,11 @@ class _ReconnectingIMAP:
             pass
 
 
-def _envelope_summary(imap, uids: list) -> list[dict]:
-    """Fetch ENVELOPE for up to 5 UIDs, return list of {date, from, subject}."""
+def _envelope_summary(imap, uids: list, limit: int = 5) -> list[dict]:
+    """Fetch ENVELOPE for up to `limit` UIDs, return list of {date, from, subject}."""
     if not uids:
         return []
-    msgs = imap.fetch_safe(uids[:5], ["ENVELOPE"])
+    msgs = imap.fetch_safe(uids[:limit], ["ENVELOPE"])
     results = []
     for uid, data in msgs.items():
         env = data.get(b"ENVELOPE")
@@ -938,7 +938,7 @@ def audit_dispatched(db, imap, since) -> dict:
 def audit_delivery_requested(db, imap, since) -> dict:
     """
     delivery_requested_at on orders.
-    Evidence: FROM spmwarehouse22, SUBJECT contains 'request' + 'deliv', BODY buyer_po_number.
+    Evidence: FROM spmwarehouse22, a delivery-request subject, buyer_po_number in subject or body.
     """
     rows = (
         db.table("orders")
@@ -952,8 +952,10 @@ def audit_delivery_requested(db, imap, since) -> dict:
         po = row["buyer_po_number"]
         if not po:
             continue
-        uids = _search(imap, ["FROM", WAREHOUSE_EMAIL, "SUBJECT", "delivery", "BODY", po, "SINCE", since], label=f"deliv_req/{po}")
-        hits = _envelope_summary(imap, uids)
+        # Gmail matches whole words only, so the wording is checked here, not in the search.
+        uids = _search(imap, ["FROM", WAREHOUSE_EMAIL, "TEXT", po, "SINCE", since], label=f"deliv_req/{po}")
+        hits = sorted((h for h in _envelope_summary(imap, uids, limit=30) if is_delivery_request_subject(h["subject"])),
+                      key=lambda h: h["date_iso"] or "")
         classification = _classify(hits)
         if classification == MISS and hits and hits[0].get("date_iso"):
             if _fix_order_timestamp(db, po, "delivery_requested_at", hits[0]["date_iso"], "delivery_requested"):

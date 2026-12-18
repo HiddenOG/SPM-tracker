@@ -95,6 +95,17 @@ _PARTIAL_DELIVERY_RE = re.compile(
 )
 
 
+# Every wording the warehouse uses: "request for delivery", "request to deliver"
+# (0061426056), "requested delivery", "request delivery", "request for delievery".
+_DELIVERY_REQUEST_RE = re.compile(r"\brequest(?:ed|ing)?\s+(?:(?:for|to)\s+)?delie?very?\b", re.IGNORECASE)
+# "Request for Delivery Date Extension" pushes a deadline back: not a request to deliver.
+_DELIVERY_DATE_RE = re.compile(r"deli\w*\s+(?:due\s+)?date|date\s+ext", re.IGNORECASE)
+
+
+def is_delivery_request_subject(subject: str) -> bool:
+    return bool(_DELIVERY_REQUEST_RE.search(subject)) and not _DELIVERY_DATE_RE.search(subject)
+
+
 def interpret_reply_simple(body_text: str) -> dict | None:
     """
     Try to interpret a warehouse reply using keyword matching alone.
@@ -471,20 +482,7 @@ def process_message(client_db, msg_data: dict) -> None:
     body_text = get_email_body_text(msg)
 
     # ── REQUEST FOR DELIVERY — multi-PO bulk email ────────────────
-    # Match both "REQUEST FOR DELIVERY" and "REQUESTED FOR DELIVERY".
-    # The previous pattern was `requested?`, which reads as "requeste" plus an
-    # optional "d" — so it matched REQUESTED but never REQUEST, the form the
-    # warehouse actually uses in 23 of 27 real emails. Those fell through to
-    # the single-PO stock-check handler below and were silently misfiled as
-    # stock replies.
-    #
-    # The exclusion is essential, not cosmetic: "Request for Delivery Date
-    # Extension" asks to push a deadline BACK — the opposite of asking for
-    # dispatch. The old typo excluded those by accident (they read "Request",
-    # not "Requested"); correcting the typo removes that accidental cover, so
-    # the guard has to be explicit. gmail_ack_listener already does this.
-    if (re.search(r"request(?:ed)?\s+for\s+delivery", subject, re.IGNORECASE)
-            and not re.search(r"delivery\s+(?:due\s+)?date|date\s+ext", subject, re.IGNORECASE)):
+    if is_delivery_request_subject(subject):
         _process_delivery_request(client_db, message_id, sender, subject,
                                    email_date, body_text)
         return
